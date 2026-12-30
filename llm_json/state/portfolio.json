@@ -1,5 +1,5 @@
 {
-  "schema_version": 4,
+  "schema_version": 5,
   "portfolio_id": "pf_001",
   "name": "전세금 2년",
   "revision": 1,
@@ -12,6 +12,7 @@
   "profile": { "goal": "주택자금", "horizon_months": 24 },
   "amounts": { "capital_krw": 1000000, "monthly_contribution_krw": null, "monthly_contribution_day": null },
   "cash": { "base": 0.0, "source": "기본값" },
+  "asset_classes": [],
   "holdings": [
     {
       "etf_code": "360750",
@@ -33,7 +34,10 @@
     },
     { "etf_code": "114260", "group": { "asset_class": "채권", "region": "국내", "sector": "국채" }, "source": "생성", "base": 0.5 }
   ],
-  "holdings_note": "base는 전략 비중(확인할 때 만든 비중). source는 사용자비중(비중까지 지정) / 사용자종목(종목만 지정) / 생성. 지금 맞추려는 비중은 operation.json의 target",
+  "holdings_note": "base는 전략 비중(확인할 때 만든 비중). source는 사용자비중(비중까지 지정) / 사용자종목(종목만 지정) / 묶음비중(묶음의 비중만 지정) / 순위선정(순위로 고름) / 생성. 지금 맞추려는 비중은 operation.json의 target",
+  "ranking": null,
+  "excluded": [],
+  "excluded_areas": [],
   "rules": {
     "rebalance": {
       "condition": "밴드",

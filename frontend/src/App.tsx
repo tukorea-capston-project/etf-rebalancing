@@ -1,121 +1,151 @@
-import { useState } from "react";
-import heroImg from "./assets/hero.png";
-import reactLogo from "./assets/react.svg";
-import viteLogo from "./assets/vite.svg";
+import {
+  type ReactNode,
+  useCallback,
+  useEffect,
+  useMemo,
+  useState,
+} from "react";
 import "./App.css";
+import { AuthPage } from "./auth/AuthPage";
+import { BacktestPage } from "./backtest/BacktestPage";
+import { Shell } from "./layout/Shell";
+import { AccountPage } from "./operation/AccountPage";
+import { DashboardPage, OrdersPage } from "./operation/LivePages";
+import { PendingPage } from "./operation/PendingPage";
+import { SafetyPage } from "./operation/SafetyPage";
+import { StartPage } from "./operation/StartPage";
+import { RegimePage } from "./regime/RegimePage";
+import { api, ApiError, messageOf, SIGNED_OUT } from "./shared/api";
+import { MarketContext } from "./shared/market";
+import { OperationContext } from "./shared/operation";
+import { goTo, useRoute } from "./shared/route";
+import type { MarketStatus, OperationView, User } from "./shared/types";
+import { Loading } from "./shared/ui";
+import { DraftPage } from "./strategy/DraftPage";
+import { NewPage } from "./strategy/NewPage";
+import { StrategiesPage } from "./strategy/StrategiesPage";
+
+function pageOf([page, id, tab]: string[]): ReactNode {
+  switch (page) {
+    case "drafts":
+      return id ? <DraftPage key={id} id={id} tab={tab} /> : <NewPage />;
+    case "backtests":
+      return <BacktestPage key={id} id={Number(id)} />;
+    case "strategies":
+      return <StrategiesPage />;
+    case "start":
+      return <StartPage />;
+    case "dashboard":
+      return <DashboardPage />;
+    case "orders":
+      return <OrdersPage />;
+    case "holdings":
+      return <PendingPage />;
+    case "safety":
+      return <SafetyPage />;
+    case "regime":
+      return <RegimePage />;
+    case "account":
+      return <AccountPage />;
+    default:
+      return <NewPage />;
+  }
+}
 
 function App() {
-  const [count, setCount] = useState(0);
+  const route = useRoute();
+  // undefined는 로그인했는지 아직 모르는 상태입니다
+  const [user, setUser] = useState<User | null | undefined>(undefined);
+  const [error, setError] = useState<string | null>(null);
+  const [market, setMarket] = useState<MarketStatus | null>(null);
+  const [marketError, setMarketError] = useState<string | null>(null);
+  const [operation, setOperation] = useState<OperationView | null>(null);
+  const [operationError, setOperationError] = useState<string | null>(null);
+  const email = user?.email;
+  const page = route[0];
 
+  const reload = useCallback(
+    () =>
+      api.operation().then(
+        (found) => {
+          setOperation(found);
+          setOperationError(null);
+        },
+        (e: unknown) => setOperationError(messageOf(e)),
+      ),
+    [],
+  );
+  const operationState = useMemo(
+    () => ({ operation, error: operationError, setOperation, reload }),
+    [operation, operationError, reload],
+  );
+
+  useEffect(() => {
+    const onSignedOut = () => setUser(null);
+    window.addEventListener(SIGNED_OUT, onSignedOut);
+    api.me().then(setUser, (e: unknown) => {
+      if (!(e instanceof ApiError && e.status === 401)) setError(messageOf(e));
+    });
+    return () => window.removeEventListener(SIGNED_OUT, onSignedOut);
+  }, []);
+
+  useEffect(() => {
+    if (!email) return;
+    api.market().then(
+      (m) => {
+        setMarket(m);
+        setMarketError(null);
+      },
+      (e: unknown) => setMarketError(messageOf(e)),
+    );
+  }, [email]);
+
+  // 워커가 상태를 바꾸므로 화면을 옮길 때마다 다시 읽습니다
+  useEffect(() => {
+    if (email) void reload();
+  }, [email, page, reload]);
+
+  if (user === undefined)
+    return (
+      <main className="content">
+        <Loading error={error} />
+      </main>
+    );
+  if (user === null)
+    return (
+      <AuthPage
+        key={page}
+        signUp={page === "signup"}
+        onSignedIn={(u) => {
+          setUser(u);
+          if (page === "login" || page === "signup") goTo("new");
+        }}
+      />
+    );
   return (
-    <>
-      <section id="center">
-        <div className="hero">
-          <img src={heroImg} className="base" width="170" height="179" alt="" />
-          <img src={reactLogo} className="framework" alt="React logo" />
-          <img src={viteLogo} className="vite" alt="Vite logo" />
-        </div>
-        <div>
-          <h1>Get started</h1>
-          <p>
-            Edit <code>src/App.tsx</code> and save to test <code>HMR</code>
-          </p>
-        </div>
-        <button
-          type="button"
-          className="counter"
-          onClick={() => setCount((count) => count + 1)}
-        >
-          Count is {count}
-        </button>
-      </section>
-
-      <div className="ticks"></div>
-
-      <section id="next-steps">
-        <div id="docs">
-          <svg className="icon" role="presentation" aria-hidden="true">
-            <use href="/icons.svg#documentation-icon"></use>
-          </svg>
-          <h2>Documentation</h2>
-          <p>Your questions, answered</p>
-          <ul>
-            <li>
-              <a href="https://vite.dev/" target="_blank">
-                <img className="logo" src={viteLogo} alt="" />
-                Explore Vite
-              </a>
-            </li>
-            <li>
-              <a href="https://react.dev/" target="_blank">
-                <img className="button-icon" src={reactLogo} alt="" />
-                Learn more
-              </a>
-            </li>
-          </ul>
-        </div>
-        <div id="social">
-          <svg className="icon" role="presentation" aria-hidden="true">
-            <use href="/icons.svg#social-icon"></use>
-          </svg>
-          <h2>Connect with us</h2>
-          <p>Join the Vite community</p>
-          <ul>
-            <li>
-              <a href="https://github.com/vitejs/vite" target="_blank">
-                <svg
-                  className="button-icon"
-                  role="presentation"
-                  aria-hidden="true"
-                >
-                  <use href="/icons.svg#github-icon"></use>
-                </svg>
-                GitHub
-              </a>
-            </li>
-            <li>
-              <a href="https://chat.vite.dev/" target="_blank">
-                <svg
-                  className="button-icon"
-                  role="presentation"
-                  aria-hidden="true"
-                >
-                  <use href="/icons.svg#discord-icon"></use>
-                </svg>
-                Discord
-              </a>
-            </li>
-            <li>
-              <a href="https://x.com/vite_js" target="_blank">
-                <svg
-                  className="button-icon"
-                  role="presentation"
-                  aria-hidden="true"
-                >
-                  <use href="/icons.svg#x-icon"></use>
-                </svg>
-                X.com
-              </a>
-            </li>
-            <li>
-              <a href="https://bsky.app/profile/vite.dev" target="_blank">
-                <svg
-                  className="button-icon"
-                  role="presentation"
-                  aria-hidden="true"
-                >
-                  <use href="/icons.svg#bluesky-icon"></use>
-                </svg>
-                Bluesky
-              </a>
-            </li>
-          </ul>
-        </div>
-      </section>
-
-      <div className="ticks"></div>
-      <section id="spacer"></section>
-    </>
+    <Shell
+      page={page === "login" || page === "signup" ? "new" : page}
+      user={user}
+      market={market}
+      marketError={marketError}
+      operation={operation}
+      onLogOut={() =>
+        api.logOut().then(
+          () => {
+            setUser(null);
+            setOperation(null);
+            goTo("login");
+          },
+          (e: unknown) => setMarketError(messageOf(e)),
+        )
+      }
+    >
+      <MarketContext value={market}>
+        <OperationContext value={operationState}>
+          {pageOf(route)}
+        </OperationContext>
+      </MarketContext>
+    </Shell>
   );
 }
 

@@ -5,7 +5,13 @@ from sqlmodel import SQLModel
 
 # 새 기능 폴더에 DB 모델(models.py)을 만들면 여기서 import해야 autogenerate가 테이블을 인식한다.
 # 예: import app.strategy.models (사용하지 않는 import 경고는 noqa F401로 끈다)
-import app.market_data.models  # noqa: F401
+import app.auth.models
+import app.backtest.models
+import app.macro.models
+import app.market_data.models
+import app.strategy.models
+import app.trading.models
+import app.worker.models  # noqa: F401
 from alembic import context
 from app.core.config import get_settings
 

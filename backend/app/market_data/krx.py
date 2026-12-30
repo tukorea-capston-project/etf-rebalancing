@@ -1,4 +1,4 @@
-"""KRX Open API ETF 일별매매정보 출처. 응답 형태는 docs/market-data.md의 '응답 형태'."""
+"""KRX Open API 출처(ETF 일별매매정보, 파생상품지수의 VKOSPI). 응답 형태는 docs/market-data.md의 '응답 형태'."""
 
 import logging
 import time
@@ -9,11 +9,13 @@ from typing import Any
 
 import httpx
 
-from app.market_data.service import DailyQuote, FetchError, SourceUnavailableError
+from app.market_data.sources import DailyQuote, FetchError, SourceUnavailableError
 
 logger = logging.getLogger(__name__)
 
 KRX_ETF_DAILY_URL = "https://data-dbg.krx.co.kr/svc/apis/etp/etf_bydd_trd"
+KRX_DERIVATIVE_INDEX_URL = "https://data-dbg.krx.co.kr/svc/apis/idx/drvprod_dd_trd"
+VKOSPI_NAME = "코스피 200 변동성지수"
 
 
 def _blank(value: str) -> bool:
@@ -55,7 +57,8 @@ def parse_row(row: dict[str, str]) -> DailyQuote:
         volume=_to_int(row["ACC_TRDVOL"]),
         trade_value=_to_int(row["ACC_TRDVAL"]),
         market_cap=_to_int(row["MKTCAP"]),
-        net_assets=_to_int(row["INVSTASST_NETASST_TOTAMT"]),
+        # 가장 최근 영업일은 아직 집계되지 않아 0으로 온다
+        net_assets=_to_int(row["INVSTASST_NETASST_TOTAMT"]) or None,
         listed_shares=_to_int(row["LIST_SHRS"]),
         index_name=_to_str(row["IDX_IND_NM"]),
         index_close=_to_decimal(row["OBJ_STKPRC_IDX"]),
@@ -65,7 +68,9 @@ def parse_row(row: dict[str, str]) -> DailyQuote:
 
 
 class KrxPriceSource:
-    """KRX ETF 일별매매정보. 호출 간격을 지키고, 네트워크 오류만 재시도한다."""
+    """KRX 일별 자료. 호출 간격을 지키고, 네트워크 오류만 재시도한다."""
+
+    name = "krx"
 
     def __init__(
         self,
@@ -93,14 +98,12 @@ class KrxPriceSource:
                 self._sleep(remaining)
         self._last_call = time.monotonic()
 
-    def _get(self, trade_date: date) -> httpx.Response:
+    def _get(self, url: str, trade_date: date) -> httpx.Response:
         params = {"basDd": trade_date.strftime("%Y%m%d")}
         for attempt in range(self._max_retries + 1):
             self._wait_interval()
             try:
-                return self._client.get(
-                    KRX_ETF_DAILY_URL, params=params, headers=self._headers
-                )
+                return self._client.get(url, params=params, headers=self._headers)
             except httpx.TransportError as e:
                 if attempt == self._max_retries:
                     raise FetchError(f"네트워크 오류: {type(e).__name__}") from e
@@ -110,7 +113,16 @@ class KrxPriceSource:
         raise AssertionError("unreachable")
 
     def fetch_daily(self, trade_date: date) -> list[DailyQuote]:
-        response = self._get(trade_date)
+        return [parse_row(row) for row in self._rows(KRX_ETF_DAILY_URL, trade_date)]
+
+    def fetch_vkospi(self, trade_date: date) -> Decimal | None:
+        for row in self._rows(KRX_DERIVATIVE_INDEX_URL, trade_date):
+            if row["IDX_NM"] == VKOSPI_NAME:
+                return _to_decimal(row["CLSPRC_IDX"])
+        return None
+
+    def _rows(self, url: str, trade_date: date) -> list[dict[str, str]]:
+        response = self._get(url, trade_date)
         try:
             body: Any = response.json()
         except ValueError:
@@ -123,7 +135,7 @@ class KrxPriceSource:
         rows = body.get("OutBlock_1")
         if not isinstance(rows, list):
             raise SourceUnavailableError(f"예상하지 못한 응답: {_error_message(body)}")
-        return [parse_row(row) for row in rows]
+        return rows
 
 
 def _error_message(body: Any) -> str:

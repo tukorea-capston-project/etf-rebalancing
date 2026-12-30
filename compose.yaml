@@ -1,7 +1,7 @@
-# 팀원 PC용 테스트 DB. 루트의 .env 값을 사용한다.
-# 평소 개발은 EC2의 서비스 DB(Tailscale)를 쓰고, 로컬 개발 DB는 두지 않는다. EC2 운영용 Compose는 deploy/compose.yaml.
-# 테스트 DB는 자동 테스트와 머지 전 스키마 변경 확인에 쓴다 (docs/infra.md).
-# 실행: docker compose up -d db-test
+# 팀원 PC용 DB. 루트의 .env 값을 사용한다. EC2 운영용 Compose는 deploy/compose.yaml.
+# 테스트 DB(db-test): 자동 테스트와 머지 전 스키마 변경 확인에 쓴다. 실행: docker compose up -d db-test
+# 실제 시세 DB(db-local): 자기 PC에서 실제 시세로 실행해 볼 때 쓴다. 실행: docker compose up -d db-local
+# 자세한 내용은 docs/infra.md DB.
 
 services:
   db-test:
@@ -21,3 +21,24 @@ services:
       interval: 5s
       timeout: 3s
       retries: 10
+
+  db-local:
+    image: postgres:18
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:?.env에 POSTGRES_USER를 설정하세요}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?.env에 POSTGRES_PASSWORD를 설정하세요}
+      POSTGRES_DB: ${POSTGRES_DB:?.env에 POSTGRES_DB를 설정하세요}
+    ports:
+      # 자기 PC에서만 접속한다
+      - "127.0.0.1:15434:5432"
+    # 시세를 다시 받으려면 한 시간 넘게 걸려 볼륨에 남긴다. docker compose down -v를 하면 지워진다
+    volumes:
+      - local-data:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+volumes:
+  local-data:

@@ -8,7 +8,7 @@ import httpx
 import pytest
 
 from app.market_data.krx import KRX_ETF_DAILY_URL, KrxPriceSource, parse_row
-from app.market_data.service import FetchError, SourceUnavailableError
+from app.market_data.sources import FetchError, SourceUnavailableError
 
 # 2026-11-13 실제 응답의 한 행
 BUSINESS_ROW = {
@@ -81,6 +81,12 @@ def test_빈_값과_대시는_None이다() -> None:
     assert q.nav is None
     assert q.listed_shares == 13200000
     assert q.index_name == "코스피 200"
+
+
+def test_아직_집계되지_않은_순자산총액_0은_None이다() -> None:
+    assert (
+        parse_row(BUSINESS_ROW | {"INVSTASST_NETASST_TOTAMT": "0"}).net_assets is None
+    )
 
 
 def test_인증키는_헤더로_보내고_기준일자를_넘긴다() -> None:

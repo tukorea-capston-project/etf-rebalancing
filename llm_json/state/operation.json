@@ -2,7 +2,7 @@
   "schema_version": 1,
   "user_id": "u_001",
   "status": "운용중",
-  "status_note": "운용중 / 청산중 / 종료(운용 중인 전략 없음). 사용자당 하나",
+  "status_note": "시작대기(다음 영업일 아침에 첫 목표 비중을 정함) / 운용중 / 청산중 / 종료(운용 중인 전략 없음). 사용자당 하나",
   "portfolio_id": "pf_001",
   "portfolio_revision": 1,
   "backtest_id": "bt_pf_001_r1",

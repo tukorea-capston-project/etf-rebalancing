@@ -9,6 +9,10 @@ from sqlmodel import Session, col, select
 
 from app.core.config import Settings
 from app.market_data import service
+from app.market_data.distributions import (
+    check_distributions,
+    refresh_distributions,
+)
 from app.market_data.models import (
     CollectionStatus,
     DistributionSource,
@@ -17,16 +21,14 @@ from app.market_data.models import (
     PriceCollectionLog,
 )
 from app.market_data.overrides import DistributionOverride
-from app.market_data.service import (
+from app.market_data.prices import collect_prices
+from app.market_data.service import Sources, run_collection
+from app.market_data.sources import (
     CollectionReport,
     DailyQuote,
     Distribution,
     FetchError,
     SourceUnavailableError,
-    check_distributions,
-    collect_prices,
-    refresh_distributions,
-    run_collection,
 )
 
 # 2010-01-01 ~ 2010-01-10 열흘만 수집하도록 '오늘'을 고정한다.
@@ -39,8 +41,16 @@ def d(day: int) -> date:
     return date(2010, 1, day)
 
 
-def quote(day: int, code: str, close: int | None = 100) -> DailyQuote:
-    return DailyQuote(trade_date=d(day), code=code, name=f"ETF {code}", close=close)
+def quote(
+    day: int, code: str, close: int | None = 100, net_assets: int | None = 10**10
+) -> DailyQuote:
+    return DailyQuote(
+        trade_date=d(day),
+        code=code,
+        name=f"ETF {code}",
+        close=close,
+        net_assets=net_assets,
+    )
 
 
 def business(day: int, close: int = 100) -> list[DailyQuote]:
@@ -229,6 +239,36 @@ def test_ETF_전체를_저장하지_않은_영업일은_다시_받아_빠진_행
     assert log is not None and log.all_etfs_saved
 
 
+def test_순자산총액이_아직_없으면_다음에_다시_받아_그_값만_채운다(
+    session: Session, settings: Settings
+) -> None:
+    late = [quote(8, "069500", net_assets=None)]
+    run_prices(session, FakeKrx({d(8): late}), settings)
+
+    # 다시 받은 종가가 달라도 처음 저장한 종가를 쓴다
+    source = FakeKrx({d(8): [quote(8, "069500", 999, net_assets=5 * 10**10)]})
+    run_prices(session, source, settings)
+    assert d(8) in source.calls
+    row = session.exec(select(EtfDailyPrice)).one()
+    session.refresh(row)
+    assert (row.close, row.net_assets) == (100, 5 * 10**10)
+
+    # 채운 뒤에는 다시 받지 않고, 값도 바꾸지 않는다
+    again = FakeKrx({})
+    run_prices(session, again, settings)
+    assert d(8) not in again.calls
+
+
+def test_유예_기간이_지나도_순자산총액이_없는_날은_다시_받지_않는다(
+    session: Session, settings: Settings
+) -> None:
+    source = FakeKrx({d(4): [quote(4, "069500", net_assets=None)]})
+    run_prices(session, source, settings)
+    again = FakeKrx({})
+    run_prices(session, again, settings)
+    assert d(4) not in again.calls
+
+
 def test_재수집에_실패해도_영업일_기록은_그대로_둔다(
     session: Session, settings: Settings
 ) -> None:
@@ -271,7 +311,9 @@ def test_분배금은_DB에_시세가_있는_ETF_전체를_받는다(
     session.commit()
     yahoo = FakeYahoo({})
 
-    run_collection(session, FakeKrx({d(4): business(4)}), yahoo, settings, TODAY)
+    run_collection(
+        session, Sources(FakeKrx({d(4): business(4)}), yahoo), settings, TODAY
+    )
 
     assert sorted(yahoo.calls) == sorted([*ALL_CODES, "091190"])
 
@@ -291,7 +333,10 @@ def test_보정_YAML에_시세가_없는_종목코드가_있으면_오류다(
 
     with pytest.raises(ValueError, match="123456"):
         run_collection(
-            session, FakeKrx({d(4): business(4)}), FakeYahoo({}), settings, TODAY
+            session,
+            Sources(FakeKrx({d(4): business(4)}), FakeYahoo({})),
+            settings,
+            TODAY,
         )
 
 
@@ -350,6 +395,79 @@ def test_분배금_전체_이력으로_바꾸고_보정을_적용한다(session:
     }
     assert report.distribution_codes_updated == 1
     assert not report.has_problems
+
+
+def save_closes(session: Session, *days: tuple[date, int, int]) -> None:
+    """(날짜, 종가, 전일대비)."""
+    for day, close, change in days:
+        session.add(
+            EtfDailyPrice(
+                trade_date=day, code="069500", name="x", close=close, change=change
+            )
+        )
+    session.commit()
+
+
+def test_yfinance에_빠졌거나_크게_다른_분배금은_KRX_기준가로_채운다(
+    session: Session,
+) -> None:
+    # 기준가(종가 - 전일대비)가 전일 종가보다 낮아진 만큼이 분배금이다
+    save_closes(
+        session,
+        (date(2024, 1, 2), 10000, 0),
+        (date(2024, 1, 3), 10100, 200),  # 기준가 9,900: 100원. yfinance에 없다
+        (date(2024, 2, 1), 10100, 0),
+        (date(2024, 2, 2), 8700, 75),  # 1,475원을 yfinance가 1.476으로 읽었다
+        (date(2024, 3, 4), 8700, 45),  # 45원. yfinance의 47원과 호가 단위 차이뿐이다
+        (date(2024, 3, 5), 8697, 0),  # 3원은 반올림 차이다
+        (date(2024, 4, 1), 8697, 60),  # 60원. yfinance는 이틀 뒤로 적었다
+    )
+    source = FakeYahoo(
+        {
+            "069500": [
+                dist(2024, 2, 2, "1.476"),
+                dist(2024, 3, 4, "47"),
+                dist(2024, 4, 3, "60"),
+            ]
+        }
+    )
+
+    refresh_distributions(session, source, {"069500"}, [], CollectionReport())
+
+    assert distributions(session, "069500") == {
+        date(2024, 1, 3): (Decimal(100), DistributionSource.KRX),
+        date(2024, 2, 2): (Decimal(1475), DistributionSource.KRX),
+        date(2024, 3, 4): (Decimal(47), DistributionSource.YFINANCE),
+        date(2024, 4, 3): (Decimal(60), DistributionSource.YFINANCE),
+    }
+
+
+def test_분할이나_병합으로_보이면_분배금으로_채우지_않고_경고한다(
+    session: Session,
+) -> None:
+    save_closes(
+        session,
+        (date(2024, 1, 2), 10000, 0),
+        (date(2024, 1, 3), 5000, 0),  # 2대 1 분할
+        (date(2024, 1, 4), 20000, 0),  # 4대 1 병합
+    )
+    report = CollectionReport()
+
+    refresh_distributions(session, FakeYahoo({}), {"069500"}, [], report)
+
+    assert distributions(session, "069500") == {}
+    assert len(report.warnings) == 2
+
+
+def test_보정_YAML은_KRX_기준가보다_우선한다(session: Session) -> None:
+    save_closes(session, (date(2024, 1, 2), 10000, 0), (date(2024, 1, 3), 10100, 200))
+    overrides = [override(code="069500", ex_date=date(2024, 1, 3), delete=True)]
+
+    refresh_distributions(
+        session, FakeYahoo({}), {"069500"}, overrides, CollectionReport()
+    )
+
+    assert distributions(session, "069500") == {}
 
 
 def test_분배금이_0건으로_오면_기존_값을_유지하고_경고한다(session: Session) -> None:

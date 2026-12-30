@@ -7,9 +7,54 @@
 """
 
 import os
+from collections.abc import Iterator
+from typing import TYPE_CHECKING
+
+import pytest
+
+if TYPE_CHECKING:
+    from sqlmodel import Session
 
 TEST_DB_HOST = "localhost"
 TEST_DB_PORT = "15433"
 
 os.environ["POSTGRES_HOST"] = TEST_DB_HOST
 os.environ["POSTGRES_PORT"] = TEST_DB_PORT
+
+
+# 앱 모듈은 위에서 DB 주소를 바꾼 뒤에 읽어야 하므로 함수 안에서 import한다
+
+
+@pytest.fixture(scope="session")
+def tables() -> None:
+    """테이블을 지우고 다시 만든다. create_all은 있는 테이블을 고치지 않기 때문이다."""
+    from sqlmodel import SQLModel
+
+    import app.main  # noqa: F401  모든 테이블 등록
+    from app.core.db import get_engine
+
+    SQLModel.metadata.drop_all(get_engine())
+    SQLModel.metadata.create_all(get_engine())
+
+
+def empty_tables(session: "Session", *, keep: tuple[str, ...] = ()) -> None:
+    from sqlalchemy import text
+    from sqlmodel import SQLModel
+
+    names = ", ".join(t for t in SQLModel.metadata.tables if t not in keep)
+    session.execute(text(f"TRUNCATE {names} RESTART IDENTITY CASCADE"))
+    session.commit()
+
+
+@pytest.fixture
+def db(tables: None) -> Iterator["Session"]:
+    """빈 테이블에서 시작하는 DB 세션."""
+    from sqlmodel import Session
+
+    from app.core.db import get_engine
+    from app.market_data.cache import clear_cache
+
+    clear_cache()
+    with Session(get_engine()) as session:
+        empty_tables(session)
+        yield session

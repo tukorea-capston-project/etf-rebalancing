@@ -1,0 +1,84 @@
+# PR마다 검사한다. main에 머지될 때는 cd.yml이 이 워크플로를 불러 같은 검사를 한다(docs/infra.md CI).
+name: CI
+
+on:
+  pull_request:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  backend:
+    name: 백엔드
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+    services:
+      # 로컬 테스트 DB와 같은 포트라 tests/conftest.py를 그대로 쓴다
+      db:
+        image: postgres:18
+        env: { POSTGRES_USER: ci, POSTGRES_PASSWORD: ci, POSTGRES_DB: ci }
+        ports: ["15433:5432"]
+        options: >-
+          --health-cmd "pg_isready -U ci -d ci" --health-interval 5s
+          --health-timeout 3s --health-retries 10
+    env:
+      POSTGRES_USER: ci
+      POSTGRES_PASSWORD: ci
+      POSTGRES_DB: ci
+      POSTGRES_HOST: localhost
+      POSTGRES_PORT: "15433"
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.4.2
+        with: { enable-cache: true }
+      - run: uv sync --locked
+      - run: uv run ruff check .
+      - run: uv run ruff format --check .
+      - run: uv run pyright
+      - name: 빈 DB에 마이그레이션 적용
+        run: uv run alembic upgrade head
+      - name: 모델과 마이그레이션이 같은지 확인
+        run: uv run alembic check
+      - run: uv run pytest
+
+  frontend:
+    name: 프론트엔드
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm ci
+      - run: npm run lint
+      - run: npx prettier --check .
+      - run: npx tsc -b
+      - run: npx vitest run
+
+  deploy-files:
+    name: 배포 파일
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: shellcheck deploy/*.sh
+      - name: 배포 금지 시간대 검사
+        run: deploy/test_deploy_window.sh
+      - name: Compose 문법
+        run: |
+          cp .env.example .env
+          docker compose --env-file .env -f deploy/compose.yaml --profile '*' config --quiet
+      - name: Caddyfile 문법
+        run: >-
+          docker run --rm -e ORIGIN_DOMAIN=origin.example.com -e ACME_EMAIL=ci@example.com
+          -v "$PWD/deploy/Caddyfile:/etc/caddy/Caddyfile:ro" caddy:2.11
+          caddy validate --config /etc/caddy/Caddyfile
+      - name: 백엔드 이미지 빌드
+        run: docker build backend

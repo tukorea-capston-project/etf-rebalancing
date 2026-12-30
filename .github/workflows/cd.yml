@@ -1,0 +1,135 @@
+# main에 머지된 것을 배포한다. 설계는 docs/infra.md CD, 필요한 저장소 변수는 같은 문서의 "GitHub 설정".
+# AWS_ROLE_ARN 변수를 넣기 전에는 검사와 이미지 빌드까지만 하고 배포는 건너뛴다.
+name: CD
+
+on:
+  push:
+    branches: [main]
+  schedule:
+    - cron: "5 8 * * 1-5" # 평일 17:05 KST. 금지 시간대에 머지된 것을 배포한다
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cd
+  cancel-in-progress: false # 배포 도중에 끊지 않는다
+
+env:
+  IMAGE: ghcr.io/${{ github.repository_owner }}/etf-rebalancing-backend
+
+jobs:
+  # 이 검사를 없애지 않는다. 워커가 수집·계산·주문하는 중에 재시작되면 작업이 끊긴다
+  window:
+    name: 배포 금지 시간대 검사
+    runs-on: ubuntu-latest
+    outputs:
+      open: ${{ steps.check.outputs.open }}
+    steps:
+      - uses: actions/checkout@v7
+      - id: check
+        run: |
+          if deploy/deploy_window.sh | tee -a "$GITHUB_STEP_SUMMARY"; then
+            echo "open=true" >>"$GITHUB_OUTPUT"
+          else
+            echo "open=false" >>"$GITHUB_OUTPUT"
+          fi
+
+  ci:
+    uses: ./.github/workflows/ci.yml
+
+  image:
+    name: 백엔드 이미지
+    needs: [window, ci]
+    if: needs.window.outputs.open == 'true' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: docker/setup-buildx-action@v4
+      - uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: docker/build-push-action@v7
+        with:
+          context: backend
+          push: true
+          tags: |
+            ${{ env.IMAGE }}:${{ github.sha }}
+            ${{ env.IMAGE }}:latest
+          labels: org.opencontainers.image.source=https://github.com/${{ github.repository }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+  backend:
+    name: EC2 배포
+    needs: image
+    if: vars.AWS_ROLE_ARN != '' && vars.EC2_INSTANCE_ID != ''
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION || 'ap-northeast-2' }}
+      - name: EC2에서 deploy.sh 실행
+        env:
+          INSTANCE: ${{ vars.EC2_INSTANCE_ID }}
+          REPO_DIR: ${{ vars.EC2_REPO_DIR || '/opt/etf-rebalancing' }}
+        run: |
+          id=$(aws ssm send-command --instance-ids "$INSTANCE" \
+            --document-name AWS-RunShellScript --comment "deploy $GITHUB_SHA" \
+            --parameters "$(jq -n --arg dir "$REPO_DIR" --arg sha "$GITHUB_SHA" \
+              '{commands: ["cd \($dir) && deploy/deploy.sh \($sha)"], executionTimeout: ["1200"]}')" \
+            --query Command.CommandId --output text)
+          for _ in $(seq 130); do
+            sleep 10
+            status=$(aws ssm get-command-invocation --command-id "$id" \
+              --instance-id "$INSTANCE" --query Status --output text)
+            case "$status" in Pending | InProgress | Delayed) continue ;; esac
+            break
+          done
+          aws ssm get-command-invocation --command-id "$id" --instance-id "$INSTANCE" \
+            --query '[StandardOutputContent, StandardErrorContent]' --output text
+          [ "$status" = Success ] || { echo "배포 실패: $status"; exit 1; }
+
+  # 새 화면이 아직 없는 API를 부르지 않게 백엔드 다음에 올린다
+  frontend:
+    name: 프론트엔드 배포
+    needs: backend
+    if: vars.S3_BUCKET != '' && vars.CLOUDFRONT_DISTRIBUTION_ID != ''
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm ci && npm run build
+        working-directory: frontend
+      - uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION || 'ap-northeast-2' }}
+      - name: S3에 올리고 CloudFront 캐시 무효화
+        env:
+          BUCKET: ${{ vars.S3_BUCKET }}
+          DISTRIBUTION: ${{ vars.CLOUDFRONT_DISTRIBUTION_ID }}
+        run: |
+          # 파일 이름에 해시가 든 것은 오래, index.html은 매번 확인하게 캐시한다
+          aws s3 sync frontend/dist "s3://$BUCKET" --exclude index.html \
+            --cache-control "public,max-age=31536000,immutable"
+          aws s3 cp frontend/dist/index.html "s3://$BUCKET/index.html" \
+            --cache-control "no-cache"
+          aws cloudfront create-invalidation --distribution-id "$DISTRIBUTION" --paths "/*"

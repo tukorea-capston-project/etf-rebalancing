@@ -1,0 +1,119 @@
+# 슬롯 분류. 설계는 docs/universe.md 슬롯 분류.
+#
+# - rules: 종목명·기초지수명의 키워드로 정한다(공백·대소문자 무시). 위에서부터 보고 처음 맞는
+#   규칙 하나만 쓴다. match의 줄마다 키워드가 하나 이상 있어야 하고, exclude는 하나도 없어야 한다.
+#   네 글자 이하 영문 키워드(AI, IT 등)는 앞뒤에 다른 영문자가 붙으면 맞지 않는 것으로 본다
+#   (DAISHIN의 AI, REIT의 IT가 걸리지 않게). 숫자 키워드(200)도 앞뒤 숫자를 같은 방식으로 본다.
+# - overrides: 종목코드별 값. 규칙보다 우선한다. source(근거)를 반드시 적는다. 예:
+#   - { code: "069500", slot: { asset_class: "주식", region: "국내", sector: "시장대표", tax_type: "국내주식형" }, source: "운용사 상품 페이지 URL" }
+#   - { code: "0184E0", excluded: true, source: "운용사 상품 페이지 URL" }
+# - 운용사 브랜드(KODEX, TIGER 등)는 규칙에 쓰지 않는다. 브랜드는 바뀐다.
+# - tax_type: 국내주식형 / 기타. 필드 이름과 확인 방법은 잠정이다(#6).
+
+# 규칙에서 함께 쓰는 키워드 목록(YAML 앵커)
+keywords:
+  # 지역. 여러 나라에 걸친 "글로벌"은 미국 비중이 가장 커 미국에 넣는다.
+  us: &us ["미국", "나스닥", "NASDAQ", "S&P500", "다우존스", "DOWJONES", "필라델피아", "러셀", "NYSE", "글로벌", "GLOBAL", "월드", "WORLD", "선진국", "엔비디아", "테슬라", "팔란티어", "마이크로소프트", "구글", "브로드컴", "일라이릴리", "버크셔", "스페이스X", "애플밸류체인"]
+  emerging: &emerging ["차이나", "중국", "CHINA", "CSI", "항셍", "HANGSENG", "HSCEI", "과창판", "심천", "인도", "INDIA", "NIFTY", "베트남", "VN30", "신흥국", "EMERGING", "MSCI EM", "브라질", "멕시코", "대만", "TAIWAN", "TSMC", "라틴", "아시아", "샤오미", "BYD", "BRAZIL", "브릭스", "BRIC"]
+  developed: &developed ["일본", "JAPAN", "TOPIX", "니케이225", "NIKKEI", "유럽", "유로스탁스", "EUROSTOXX", "독일", "DAX"]
+  korea_market: &korea_market ["200", "KRX100", "KRX300", "KTOP30", "코스피", "코스닥", "KOSPI", "KOSDAQ", "MSCI KOREA", "코리아TOP10", "배당", "밸류", "ESG", "가치", "성장주", "우량", "우선주", "로우볼", "변동성", "모멘텀", "주주환원", "중소형", "중형주", "블루칩", "멀티팩터", "대표주", "TOP5PLUS", "TOP10동일가중", "5대그룹주", "수출핵심기업", "수출주", "탄소효율", "사회책임투자", "펀더멘털", "펀더멘탈", "베타플러스", "퀄리티", "대형성장", "FNGUIDE성장", "FNGUIDE TOP10"]
+  # 업종. 여러 업종 말이 함께 있으면 위에 있는 규칙이 이긴다.
+  health: &health ["바이오", "뇌질환", "헬스케어", "제약", "의료", "메디컬", "빅파마", "비만", "치매", "HEALTH", "BIO", "백신", "유전자", "메디테크", "일라이릴리"]
+  materials: &materials ["2차전지", "이차전지", "배터리", "BATTERY", "철강", "화학", "리튬", "희토류", "금채굴", "금광", "자원생산", "포스코"]
+  power: &power ["전력", "전선", "원자력", "원전", "SMR", "태양광", "풍력", "수소경제", "수소전력", "수소&", "신재생", "클린에너지", "친환경", "GRID"]
+  industrial: &industrial ["방산", "조선", "우주", "항공", "로봇", "ROBOT", "휴머노이드", "로보틱스", "산업재", "기계", "건설", "운송", "중공업", "드론", "글로벌인프라", "글로벌워터", "지주회사", "스페이스X", "한화그룹", "두산그룹"]
+  financial: &financial ["은행", "증권", "보험", "금융", "FINANCIAL", "BANK", "버크셔"]
+  staples: &staples ["필수소비재", "생활소비재", "생활필수품", "경기방어", "음식료", "농업", "푸드", "화장품", "뷰티"]
+  communication: &communication ["미디어", "컨텐츠", "콘텐츠", "게임", "커뮤니케이션", "엔터", "K-POP", "KPOP", "인터넷", "메타버스", "웹툰", "5G산업", "구글", "카카오그룹", "코리아플랫폼", "통신서비스", "방송통신"]
+  discretionary: &discretionary ["자동차", "전기차", "전기&수소차", "자율주행", "로보택시", "스마트카", "미래차", "모빌리티", "소비", "컨슈머", "CONSUMER", "여행", "레저", "골프", "럭셔리", "명품", "브랜드", "커머스", "테슬라", "현대차그룹", "BYD"]
+  it: &it ["반도체", "SEMICONDUCTOR", "IT", "정보기술", "정보통신", "기술주", "인공지능", "4차산업", "네트워크인프라", "테크", "TECH", "AI", "소프트웨어", "클라우드", "보안", "HBM", "빅데이터", "양자", "LLM", "SW", "디지털", "광통신", "엔비디아", "브로드컴", "마이크로소프트", "팔란티어", "TSMC", "샤오미", "SK하이닉스", "삼성전기", "삼성그룹", "SK그룹", "애플밸류체인"]
+  energy: &energy ["에너지", "ENERGY", "정유", "천연가스", "원유"]
+  # 채권·현금성, 해외 주식 규칙에서 빼는 말(not_stock)
+  treasury: &treasury ["WGBI", "국고채", "국채", "국공채", "미국채", "물가채", "TREASURY"]
+  short_term: &short_term ["단기채", "단기우량채권", "우량단기채권", "통안채", "단기통안", "단기자금", "전단채", "단기국공채", "단기금융채", "단기변동금리", "단기특수은행채", "단기유동성", "유동자금", "MSB"]
+  not_stock: &not_stock ["코리아", "한국", "채권", "국채", "국고채", "회사채", "금융채", "은행채", "특수채", "통안", "전단채", "국공채", "단기채", "장기채", "머니마켓", "CD금리", "KOFR", "SOFR", "우선증권", "리츠", "REIT", "선물ICE", "탄소배출권", "GOLD"]
+  # 국내 주식 규칙에서 빼는 말
+  foreign_or_bond: &foreign_or_bond ["미국", "한중", "한국대만", "글로벌", "아시아", "차이나", "중국", "일본", "유럽", "인도", "베트남", "대만", "싱가포르", "러시아", "나스닥", "S&P500", "달러", "엔화", "채권", "국채", "국고채", "회사채", "금융채", "은행채", "특수채", "통안", "전단채", "국공채", "단기채", "장기채", "단기자금", "머니마켓", "CD금리", "KOFR", "SOFR", "우선증권", "리츠", "REIT", "탄소배출권", "농산물", "선물(H)", "선물인버스"]
+
+rules:
+  # 통화
+  - { match: [["달러선물", "엔선물", "SOFR", "미국머니마켓"]], asset_class: "통화", tax_type: "기타" }
+  # 원자재
+  - { match: [["골드선물", "금현물", "국제금", "금선물", "금액티브", "LBMA"]], exclude: ["금은", "현금액티브", "S&P500"], asset_class: "원자재", sector: "금", tax_type: "기타" }
+  - { match: [["은선물", "은액티브"]], exclude: ["금은", "은행"], asset_class: "원자재", sector: "은", tax_type: "기타" }
+  - { match: [["구리"]], exclude: ["기업", "채굴"], asset_class: "원자재", sector: "구리", tax_type: "기타" }
+  - { match: [["원유선물", "WTI"]], exclude: ["기업"], asset_class: "원자재", sector: "원유", tax_type: "기타" }
+  # 리츠
+  - { match: [["리츠", "REIT"], ["미국", "일본", "싱가포르", "글로벌", "아시아", "GLOBAL", "선진국", "MSCI US", "DOW JONES U.S."]], exclude: ["채권"], asset_class: "리츠", region: "해외", tax_type: "기타" }
+  - { match: [["리츠", "REIT"]], exclude: ["채권"], asset_class: "리츠", region: "국내", tax_type: "기타" }
+  # 해외 채권. 일본·아시아 채권은 맞는 슬롯이 없어 분류하지 않는다.
+  - { match: [*us, ["하이일드"]], exclude: ["일본", "엔화초단기", "아시아", "S&P500"], asset_class: "채권", region: "미국", sector: "하이일드", tax_type: "기타" }
+  - { match: [*us, ["회사채"]], exclude: ["일본", "엔화초단기", "아시아", "S&P500"], asset_class: "채권", region: "미국", sector: "우량 회사채", tax_type: "기타" }
+  - { match: [*us, ["종합채권"]], exclude: ["일본", "엔화초단기", "아시아", "S&P500"], asset_class: "채권", region: "미국", sector: "종합채권", tax_type: "기타" }
+  - { match: [*us, *treasury], exclude: ["일본", "엔화초단기", "아시아", "S&P500"], asset_class: "채권", region: "미국", sector: "국채", tax_type: "기타" }
+  # 현금성·국내 채권
+  - { match: [["CD금리", "CD1년", "양도성예금", "KOFR", "머니마켓"]], exclude: ["미국", "일본", "선진", "유로존", "아시아", "달러", "엔화", "리츠"], asset_class: "현금성", region: "국내", sector: "CD·KOFR·머니마켓", tax_type: "기타" }
+  - { match: [*short_term], exclude: ["미국", "일본", "선진", "유로존", "아시아", "달러", "엔화", "리츠"], asset_class: "현금성", region: "국내", sector: "단기채", tax_type: "기타" }
+  - { match: [["종합채권", "중기채권"]], exclude: ["미국", "일본", "선진", "유로존", "아시아", "달러", "엔화", "리츠"], asset_class: "채권", region: "국내", sector: "종합채권", tax_type: "기타" }
+  - { match: [["하이일드"]], exclude: ["미국", "일본", "선진", "유로존", "아시아", "달러", "엔화", "리츠"], asset_class: "채권", region: "국내", sector: "하이일드", tax_type: "기타" }
+  - { match: [["회사채", "금융채", "은행채", "특수채"]], exclude: ["미국", "일본", "선진", "유로존", "아시아", "달러", "엔화", "리츠"], asset_class: "채권", region: "국내", sector: "우량 회사채", tax_type: "기타" }
+  - { match: [*treasury], exclude: ["미국", "일본", "선진", "유로존", "아시아", "달러", "엔화", "리츠"], asset_class: "채권", region: "국내", sector: "국채", tax_type: "기타" }
+  - { match: [["IBOXX USD"], ["하이일드"]], asset_class: "채권", region: "미국", sector: "하이일드", tax_type: "기타" }
+  # 아래 공통 규칙으로는 다른 슬롯에 들어가는 이름
+  - { match: [["코스닥글로벌"]], asset_class: "주식", region: "국내", sector: "시장대표", tax_type: "국내주식형" }
+  - { match: [["친환경자동차"]], exclude: *foreign_or_bond, asset_class: "주식", region: "국내", sector: "경기소비재", tax_type: "국내주식형" }
+  - { match: [["금채굴기업"]], asset_class: "주식", region: "미국", sector: "소재", tax_type: "기타" }
+  - { match: [["전력반도체"]], exclude: ["코리아", "한국"], asset_class: "주식", region: "미국", sector: "정보기술", tax_type: "기타" }
+  # 신흥국 주식
+  - { match: [*emerging, *health], exclude: *not_stock, asset_class: "주식", region: "신흥국", sector: "헬스케어", tax_type: "기타" }
+  - { match: [*emerging, *materials], exclude: *not_stock, asset_class: "주식", region: "신흥국", sector: "소재", tax_type: "기타" }
+  - { match: [*emerging, *power], exclude: *not_stock, asset_class: "주식", region: "신흥국", sector: "산업재", tax_type: "기타" }
+  - { match: [*emerging, *industrial], exclude: *not_stock, asset_class: "주식", region: "신흥국", sector: "산업재", tax_type: "기타" }
+  - { match: [*emerging, *financial], exclude: *not_stock, asset_class: "주식", region: "신흥국", sector: "금융", tax_type: "기타" }
+  - { match: [*emerging, *staples], exclude: *not_stock, asset_class: "주식", region: "신흥국", sector: "필수소비재", tax_type: "기타" }
+  - { match: [*emerging, *communication], exclude: *not_stock, asset_class: "주식", region: "신흥국", sector: "커뮤니케이션서비스", tax_type: "기타" }
+  - { match: [*emerging, *discretionary], exclude: *not_stock, asset_class: "주식", region: "신흥국", sector: "경기소비재", tax_type: "기타" }
+  - { match: [*emerging, *it], exclude: *not_stock, asset_class: "주식", region: "신흥국", sector: "정보기술", tax_type: "기타" }
+  - { match: [*emerging, *energy], exclude: *not_stock, asset_class: "주식", region: "신흥국", sector: "에너지", tax_type: "기타" }
+  - { match: [*emerging, ["MSCI", "CSI", "항셍", "HANGSENG", "HSCEI", "HSI", "과창판", "차이넥스트", "CHINEXT", "NIFTY", "니프티", "VN30", "A50", "차이나H", "라틴", "TAIEX", "TOP50", "시장대표", "일등기업", "BRAZIL", "BRIC"]], exclude: *not_stock, asset_class: "주식", region: "신흥국", sector: "시장대표", tax_type: "기타" }
+  # 선진국 주식
+  - { match: [*developed, *health], exclude: *not_stock, asset_class: "주식", region: "선진국", sector: "헬스케어", tax_type: "기타" }
+  - { match: [*developed, *materials], exclude: *not_stock, asset_class: "주식", region: "선진국", sector: "소재", tax_type: "기타" }
+  - { match: [*developed, *power], exclude: *not_stock, asset_class: "주식", region: "선진국", sector: "산업재", tax_type: "기타" }
+  - { match: [*developed, *industrial], exclude: *not_stock, asset_class: "주식", region: "선진국", sector: "산업재", tax_type: "기타" }
+  - { match: [*developed, *financial], exclude: *not_stock, asset_class: "주식", region: "선진국", sector: "금융", tax_type: "기타" }
+  - { match: [*developed, *staples], exclude: *not_stock, asset_class: "주식", region: "선진국", sector: "필수소비재", tax_type: "기타" }
+  - { match: [*developed, *communication], exclude: *not_stock, asset_class: "주식", region: "선진국", sector: "커뮤니케이션서비스", tax_type: "기타" }
+  - { match: [*developed, *discretionary], exclude: *not_stock, asset_class: "주식", region: "선진국", sector: "경기소비재", tax_type: "기타" }
+  - { match: [*developed, *it], exclude: *not_stock, asset_class: "주식", region: "선진국", sector: "정보기술", tax_type: "기타" }
+  - { match: [*developed, *energy], exclude: *not_stock, asset_class: "주식", region: "선진국", sector: "에너지", tax_type: "기타" }
+  - { match: [*developed, ["니케이225", "NIKKEI", "TOPIX", "유로스탁스", "EUROSTOXX", "DAX", "MSCI", "섹터TOP4"]], exclude: *not_stock, asset_class: "주식", region: "선진국", sector: "시장대표", tax_type: "기타" }
+  # 미국 주식
+  - { match: [*us, *health], exclude: *not_stock, asset_class: "주식", region: "미국", sector: "헬스케어", tax_type: "기타" }
+  - { match: [*us, *materials], exclude: *not_stock, asset_class: "주식", region: "미국", sector: "소재", tax_type: "기타" }
+  - { match: [*us, *power], exclude: *not_stock, asset_class: "주식", region: "미국", sector: "산업재", tax_type: "기타" }
+  - { match: [*us, *industrial], exclude: *not_stock, asset_class: "주식", region: "미국", sector: "산업재", tax_type: "기타" }
+  - { match: [*us, *financial], exclude: *not_stock, asset_class: "주식", region: "미국", sector: "금융", tax_type: "기타" }
+  - { match: [*us, *staples], exclude: *not_stock, asset_class: "주식", region: "미국", sector: "필수소비재", tax_type: "기타" }
+  - { match: [*us, *communication], exclude: *not_stock, asset_class: "주식", region: "미국", sector: "커뮤니케이션서비스", tax_type: "기타" }
+  - { match: [*us, *discretionary], exclude: *not_stock, asset_class: "주식", region: "미국", sector: "경기소비재", tax_type: "기타" }
+  - { match: [*us, *it], exclude: *not_stock, asset_class: "주식", region: "미국", sector: "정보기술", tax_type: "기타" }
+  - { match: [*us, *energy], exclude: *not_stock, asset_class: "주식", region: "미국", sector: "에너지", tax_type: "기타" }
+  - { match: [*us, ["유틸리티"]], exclude: *not_stock, asset_class: "주식", region: "미국", sector: "유틸리티", tax_type: "기타" }
+  - { match: [*us, ["S&P500", "나스닥100", "NASDAQ100", "NASDAQ-100", "다우존스", "DOWJONES", "러셀", "배당", "대형", "성장", "가치주", "캐시카우", "WIDEMOAT", "3개지수", "블루칩", "주식분산", "탑픽", "MSCI", "토탈월드", "빌리어네어", "서학개미", "주식베스트셀러", "ESG"]], exclude: *not_stock, asset_class: "주식", region: "미국", sector: "시장대표", tax_type: "기타" }
+  # 국내 주식. 위에서 걸리지 않은 ETF 중 업종·시장대표 말이 있는 것만 넣는다.
+  - { match: [*health], exclude: *foreign_or_bond, asset_class: "주식", region: "국내", sector: "헬스케어", tax_type: "국내주식형" }
+  - { match: [*materials], exclude: *foreign_or_bond, asset_class: "주식", region: "국내", sector: "소재", tax_type: "국내주식형" }
+  - { match: [*power], exclude: *foreign_or_bond, asset_class: "주식", region: "국내", sector: "산업재", tax_type: "국내주식형" }
+  - { match: [*industrial], exclude: *foreign_or_bond, asset_class: "주식", region: "국내", sector: "산업재", tax_type: "국내주식형" }
+  - { match: [*financial], exclude: *foreign_or_bond, asset_class: "주식", region: "국내", sector: "금융", tax_type: "국내주식형" }
+  - { match: [*staples], exclude: *foreign_or_bond, asset_class: "주식", region: "국내", sector: "필수소비재", tax_type: "국내주식형" }
+  - { match: [*communication], exclude: *foreign_or_bond, asset_class: "주식", region: "국내", sector: "커뮤니케이션서비스", tax_type: "국내주식형" }
+  - { match: [*discretionary], exclude: *foreign_or_bond, asset_class: "주식", region: "국내", sector: "경기소비재", tax_type: "국내주식형" }
+  - { match: [*it], exclude: *foreign_or_bond, asset_class: "주식", region: "국내", sector: "정보기술", tax_type: "국내주식형" }
+  - { match: [*energy], exclude: *foreign_or_bond, asset_class: "주식", region: "국내", sector: "에너지", tax_type: "국내주식형" }
+  - { match: [["유틸리티"]], exclude: *foreign_or_bond, asset_class: "주식", region: "국내", sector: "유틸리티", tax_type: "국내주식형" }
+  - { match: [["부동산"]], exclude: *foreign_or_bond, asset_class: "주식", region: "국내", sector: "부동산", tax_type: "국내주식형" }
+  - { match: [*korea_market], exclude: *foreign_or_bond, asset_class: "주식", region: "국내", sector: "시장대표", tax_type: "국내주식형" }
+
+overrides: []

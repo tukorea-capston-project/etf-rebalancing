@@ -1,0 +1,9 @@
+# 이미지에 필요한 것만 보낸다. 비밀값(.env)과 외부 데이터 원본(data/)이 섞이지 않게 한다
+*
+!pyproject.toml
+!uv.lock
+!alembic.ini
+!alembic/
+!config/
+!app/
+**/__pycache__/
