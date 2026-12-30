@@ -56,7 +56,7 @@ LLM과 서버가 쓸 수 있는 **값의 목록**을 모아 둔 파일입니다.
 | `expressions` | 자주 쓰는 말과 칸 값의 연결. 예: "전세" → `goal`=주택자금 |
 | `slot_axes` | 자산군마다 고를 수 있는 지역(`regions`)과 섹터(`sectors`). `null`은 그 계층을 나누지 않음([투자 대상](universe.md) 슬롯 분류) |
 | `aliases` | ETF 별칭. 예: "S&P", "미국 주식" → `360750` |
-| `questions` | 되묻기와 `확인` 이슈에서 사용자에게 할 질문과 선택지 문구. 리밸런싱 조건(`rebalance`), 투자 금액(`capital`), 비중 충돌(`weight_conflict`), 비중 제약 불가능(최대 비중 쪽 `weight_infeasible`, 최소 비중 쪽 `weight_min_infeasible`) |
+| `questions` | 되묻기와 `확인` 이슈에서 사용자에게 할 질문과 선택지 문구. 리밸런싱 조건(`rebalance`), 투자 금액(`capital`), 비중 충돌(`weight_conflict`), 비중 제약 불가능(최대 비중 쪽 `weight_infeasible`, 최소 비중 쪽 `weight_min_infeasible`), 성향(`risk_level`, 값마다의 비중은 `policy.risk_levels`) |
 
 ### policy.json — 운용 규칙(정책)
 
@@ -67,6 +67,9 @@ LLM과 서버가 쓸 수 있는 **값의 목록**을 모아 둔 파일입니다.
 | `dialog` | 대화 규칙. 질문 횟수, LLM 재시도 횟수, 필수 값(`required_slots`)([전략 스키마](strategy-schema.md) 자연어 → 전략 변환) |
 | `defaults` | 사용자가 말하지 않은 값의 기본값. 현금 비중, 밴드 폭, 백테스트 설정(비용·무위험수익률, 실행 종류 `modes`, LLM 지표 사용 `llm_indicators`, 견고성 표 `robustness`, 과최적화 확률 `pbo`) |
 | `construction` | 포트폴리오 생성 규칙. 아래 표 참고 |
+| `ranking` | 순위로 고를 때의 기본값. 개수(`default_count`), 거래대금을 재는 영업일 수(`trade_value_days`), 수익률·변동성을 재는 개월 수(`return_months`, `volatility_months`)([전략 스키마](strategy-schema.md#순위로-고르기)) |
+| `sizes` | "위주"(`main`), "조금"(`small`)의 비중과 "조금 늘려줘"로 바꿀 폭(`step`)([전략 스키마](strategy-schema.md#숫자-없이-말한-비중)) |
+| `risk_levels` | 성향을 묻는 질문의 답마다 정하는 자산군 비중([전략 스키마](strategy-schema.md#성향)) |
 | `checks` | 이슈 규칙 목록. 규칙마다 `check_id`, `level`, 처리 방식, 사용자 문구 |
 | `rebalance` | 정적 층. 조건 목록, 밴드 확인 시점, 밴드 폭 계산, 일자 규칙([리밸런싱](rebalancing.md)) |
 | `fixed_rules` | 고정 규칙. 적립금 매수, 분배금 재투자([리밸런싱](rebalancing.md)) |
@@ -125,7 +128,9 @@ LLM과 서버가 쓸 수 있는 **값의 목록**을 모아 둔 파일입니다.
 | `questions` | 되묻기와 `확인` 이슈로 사용자에게 한 질문과 답변 |
 | `issues` | 규칙에 어긋난 부분. 아래 표 참고 |
 | `construction` | 생성 결과. 아래 표 참고 |
-| `confirm_text` | 사용자에게 보여 줄 확인 문장 |
+| `sized` | 숫자 없이 말한 비중을 몇 %로 정했는지. 말(`size`), 대상 이름(`name`), 비중(`percent`) |
+| `notices` | 마지막 메시지에서 반영하지 못한 말과 이유, 말과 다르게 계산한 것 |
+| `confirm_text` | 사용자에게 보여 줄 확인 문장. 이슈는 `issues`에만 둡니다 |
 
 `slots`:
 
@@ -133,11 +138,15 @@ LLM과 서버가 쓸 수 있는 **값의 목록**을 모아 둔 파일입니다.
 |---|---|
 | `intent` | 요청 종류 |
 | `profile` | 목적, 기간, 투자금, 월 적립금, 적립일 |
-| `asset_classes` | 사용자가 말한 자산군 비중 |
+| `asset_classes` | 사용자가 말한 자산군 비중. 숫자 없이 말했으면 비중 대신 `size`(`위주`·`조금`)를 둡니다. `groups`와 `etfs`도 같습니다 |
 | `cash` | 현금 비중 |
 | `groups` | 묶음 목록. 기본 묶음 세트(`기본값`)와 사용자가 넣거나 뺀 묶음(`사용자발화`) |
 | `etfs` | ETF 목록. 종목코드, 사용자가 직접 말한 비중(`weight`). 사용자가 지정한 것과 minimax가 고른 것(`생성`)이 함께 있고 출처로 구분합니다 |
 | `rebalance` | 리밸런싱 조건(주기·밴드·혼합과 그 값) |
+| `ranking` | 순위로 고르는 기준(`metric`), 범위(`scope`, `region`), 개수(`count`), 재는 개월 수(`months`). 말하지 않았으면 `null` |
+| `risk` | 성향을 말한 원문. 비중은 `risk_level` 질문의 답으로 정해 `asset_classes`에 담습니다 |
+| `excluded_areas` | 빼 달라고 한 범위(자산군, 지역). `null`은 가리지 않는다는 뜻입니다 |
+| `main_areas` | "미국 주식 위주"처럼 위주로 담을 범위(자산군, 지역) |
 
 칸 하나는 다음 필드로 이루어집니다. 예시는 "2년 뒤에" → 기간 24개월입니다.
 
@@ -186,7 +195,10 @@ LLM과 서버가 쓸 수 있는 **값의 목록**을 모아 둔 파일입니다.
 | `profile` | 목적, 기간 |
 | `amounts` | 초기 투자금, 매월 적립금과 적립일 |
 | `cash` | 현금의 전략 비중과 출처 |
-| `holdings` | ETF와 전략 비중. `base`는 전략 비중, `group`은 묶음, `source`는 `사용자비중`(직접 정함) / `사용자종목`(종목만 정함) / `생성` |
+| `asset_classes` | 사용자가 말한 자산군 비중("위주", "조금"을 바꾼 값 포함). 시작 비중을 다시 계산할 때도 지킵니다 |
+| `holdings` | ETF와 전략 비중. `base`는 전략 비중, `group`은 묶음, `source`는 `사용자비중`(직접 정함) / `사용자종목`(종목만 정함) / `묶음비중`(묶음의 비중만 정하고 종목은 생성) / `순위선정`(순위로 고름) / `생성` |
+| `ranking` | 순위로 고르는 기준(`draft.slots.ranking`의 값). 시작 비중을 계산할 때 이 기준으로 다시 고릅니다 |
+| `excluded`, `excluded_areas` | 사용자가 빼 달라고 한 ETF와 범위. ETF를 다시 고를 때도 뺍니다 |
 | `rules` | 이 전략에 적용할 규칙. 사용자가 고른 리밸런싱 조건(`rebalance`), 비중 제한, 국면 전환에서 지킬 사용자 값(`keep_user`) |
 
 ### operation.json — 운용 상태
@@ -195,7 +207,7 @@ LLM과 서버가 쓸 수 있는 **값의 목록**을 모아 둔 파일입니다.
 
 | 필드 | 설명 |
 |---|---|
-| `status` | `운용중` / `청산중` / `종료` |
+| `status` | `시작대기`(다음 영업일 아침에 첫 목표 비중을 정함) / `운용중` / `청산중` / `종료` |
 | `portfolio_id`, `portfolio_revision`, `backtest_id` | 운용 중인 전략 버전과 승인한 백테스트 |
 | `mode` | `모의` / `실전`. 모드는 여기에만 둡니다 |
 | `started_on` | 지금 전략 버전·계좌로 운용을 시작한 계산일 |
@@ -234,6 +246,7 @@ LLM과 서버가 쓸 수 있는 **값의 목록**을 모아 둔 파일입니다.
 | `substitutions` | 시작일에 쓸 수 없던 지정 ETF와 대신 쓴 대용 ETF, 교체일([백테스트](backtest.md#지정-etf를-아직-쓸-수-없을-때)) |
 | `macro_active_from` | 거시판단이 작동하기 시작한 날 |
 | `runs` | 실행 결과 목록. `mode`(실행 종류), 화면 표시(`display`: 기본 / 토글), 성과 지표, 기간 중 국면 전환 기록(`switch_ids`), 선정 조건에서 떨어진 ETF를 바꾼 기록(`dropout_replacements`: 날짜, 묶음, 이전 ETF, 새 ETF, [백테스트](backtest.md) 대상) |
+| `final_value`, `yearly`, `drawdown` | 마지막 날 평가액, 해마다의 수익률, 가장 크게 떨어진 구간([백테스트](backtest.md) 성과 지표) |
 | `robustness`, `pbo` | 견고성 표(공통 기간, 변형별 지표)와 과최적화 확률·성과 저하·손실 확률. 공통 기간이 짧아 계산하지 않았으면 그 이유(`skipped_reason`)([백테스트](backtest.md) 견고성 표, 과최적화 확률) |
 | `leakage_test` | LLM 지표의 미래 정보 시험 결과. 시험한 모델·프롬프트 버전과 시험별 값([백테스트](backtest.md) 미래 정보 시험) |
 | `approved_at` | 사용자가 승인한 시각. 승인은 여기에만 남깁니다 |

@@ -17,7 +17,7 @@
 - 증권사 API: 한국투자증권 KIS Open API (모의투자·실전투자)
 - 외부 데이터: KRX Open API(ETF 일별 시세), yfinance(분배금), 한국은행 ECOS(CD금리, 백테스트 무위험수익률). 국면 지표의 출처는 `docs/macro.md`를 봅니다.
 - LLM: Ollama로 실행하는 로컬 Qwen 모델 `qwen3.5:9b` (팀원 최저 사양 16GB 기준). 받기: `ollama pull qwen3.5:9b`. AWS에서는 돌리지 않습니다.
-- 데이터 저장소: PostgreSQL 18. 서비스 DB는 AWS EC2에 두고, 테스트 DB는 각자 로컬에서 띄웁니다. 코드에서는 SQLModel로 접근합니다.
+- 데이터 저장소: PostgreSQL 18. 서비스 DB는 AWS EC2에 두고, 테스트 DB와 실제 시세 DB는 각자 로컬에서 띄웁니다. 코드에서는 SQLModel로 접근합니다.
 - 서버: AWS EC2 한 대에 백엔드(Caddy, API 서버, 예약 작업 워커, 백테스트 워커)와 서비스 DB를 Docker Compose로 띄웁니다. 프론트엔드는 S3 + CloudFront로 배포합니다.
 - 사설망: Tailscale. EC2와 LLM PC를 잇는 데 쓰고, 팀원 PC는 관리 접근(서비스 DB, SSH)에만 참여합니다.
 - CI/CD: GitHub Actions. 백엔드 이미지는 GHCR에 올립니다.
@@ -38,7 +38,7 @@
 # 프로젝트 구조
 
 - 모노레포입니다. `backend/`(FastAPI, uv 프로젝트)와 `frontend/`(React + Vite)를 한 저장소에 둡니다.
-  - 루트: `compose.yaml`(팀원 PC용 테스트 DB), `.env.example`
+  - 루트: `compose.yaml`(팀원 PC용 테스트 DB, 실제 시세 DB), `.env.example`
   - `docs/`: 설계 문서
   - `llm_json/`: JSON 상태 파일과 LLM 출력 형식의 예시(`docs/json-files.md`)
   - `deploy/compose.yaml`: EC2 운영용 Compose (Caddy, API 서버, 예약 작업 워커, 백테스트 워커, 서비스 DB)
@@ -66,14 +66,15 @@ DB 구성과 각 규칙의 이유는 `docs/infra.md` DB를 봅니다.
 - KIS 앱키·시크릿·계좌번호는 사용자의 것이므로 `.env`에 두지 않습니다. 사용자별로 등록받아 DB에 암호화해 저장합니다.
 - 테이블 구조 변경은 SQLModel 모델을 수정한 뒤 Alembic 마이그레이션을 생성하는 방식으로만 합니다. 마이그레이션 파일은 커밋하고, DB에서 테이블을 직접 수정하지 않습니다.
 - 새 기능 폴더에 `models.py`를 만들면 `backend/alembic/env.py`에서 import해야 합니다. import하지 않으면 Alembic autogenerate가 그 테이블을 인식하지 못합니다.
-- 서비스 DB는 AWS EC2에서 Docker로 실행합니다. 팀원 PC에서는 테스트 DB만 루트의 `compose.yaml`로 실행합니다. 로컬 개발 DB는 두지 않습니다. PostgreSQL을 직접 설치하지 않습니다.
+- 서비스 DB는 AWS EC2에서 Docker로 실행합니다. 팀원 PC에서는 테스트 DB와 실제 시세 DB만 루트의 `compose.yaml`로 실행합니다. PostgreSQL을 직접 설치하지 않습니다.
+  - 실제 시세 DB(`db-local`)는 자기 PC에서 실제 시세로 실행해 볼 때만 쓰고, 자동 테스트는 여기서 돌리지 않습니다.
   - 팀원 PC의 개발 서버는 `.env`의 `POSTGRES_HOST`에 EC2의 Tailscale 주소를 넣어 서비스 DB에 붙습니다. 서비스 DB에는 실제 사용자 데이터가 있습니다.
 - 서비스 DB에는 main에 머지된 마이그레이션만 적용하고, 적용은 CD가 배포할 때 합니다.
   - 머지 전 스키마 변경은 개발 서버를 테스트 DB(`POSTGRES_HOST=localhost`, `POSTGRES_PORT=15433`)에 붙여 확인합니다.
 - 자동 테스트는 Compose에 정의된 테스트 전용 PostgreSQL 서비스(각자 로컬)에서 돌립니다. 서비스 DB에서는 테스트를 돌리지 않습니다.
 - `backend/tests/conftest.py`는 앱이 설정을 읽기 전에 `POSTGRES_HOST`를 `localhost`로, `POSTGRES_PORT`를 테스트 DB 포트(15433)로 덮어씁니다. 이 동작을 없애거나 우회하지 않습니다.
 - DB 비밀번호는 `.env`의 `POSTGRES_PASSWORD` 한 곳에만 씁니다. 접속 주소는 `backend/app/core/config.py`가 `POSTGRES_*` 값으로 만듭니다. `.env`에 `DATABASE_URL`을 따로 두지 않습니다.
-- 포트는 서비스 DB `15432`, 테스트 DB `15433`입니다. 직접 설치한 PostgreSQL의 기본 포트 5432와 충돌하지 않게 하려는 것입니다.
+- 포트는 서비스 DB `15432`, 테스트 DB `15433`, 실제 시세 DB `15434`입니다. 직접 설치한 PostgreSQL의 기본 포트 5432와 충돌하지 않게 하려는 것입니다.
 
 # 명령어
 
@@ -81,20 +82,29 @@ DB 구성과 각 규칙의 이유는 `docs/infra.md` DB를 봅니다.
 
 DB (루트에서)
 - 테스트 DB 실행: `docker compose up -d db-test`
+- 실제 시세 DB 실행: `docker compose up -d db-local` (데이터가 볼륨에 남습니다. `docker compose down -v`를 하면 지워집니다)
 
 백엔드 (`backend/`에서)
 - 의존성 설치: `uv sync`
 - 개발 서버: `uv run fastapi dev app/main.py`
+- 실제 시세로 실행(API 서버 + 백테스트 워커, 실제 시세 DB만 사용): `uv run python -m app.local`
+  - 시세 받기: `uv run python -m app.local collect` (처음에는 한 시간 넘게 걸립니다. 자기 KRX 인증키를 씁니다)
+- 가상 시세로 시연(API 서버 + 백테스트 워커, 테스트 DB의 `etf_demo`만 사용): `uv run python -m tests.demo`
+- 백테스트 워커: `uv run python -m app.worker.backtest` (EC2와 자기 PC의 DB에서만 실행됩니다)
+- 예약 작업 워커: `uv run python -m app.worker.scheduler` (EC2와 자기 PC의 DB에서만 실행됩니다. 실제로 수집하고 주문합니다)
+- 로컬 암호화 키 만들기: `uv run python -m app.core.crypto` (KIS 계좌를 등록해 볼 때 `.env`의 `CREDENTIAL_LOCAL_KEY`에 넣습니다)
+- 화면 테스트용 예시 데이터 다시 만들기: `uv run python -m tests.demo_data`
 - 전체 테스트: `uv run pytest`
 - 테스트 파일 하나: `uv run pytest tests/<경로>/test_<이름>.py`
 - 린트: `uv run ruff check .` / 포맷: `uv run ruff format .`
 - 타입 체크: `uv run pyright`
 - 마이그레이션 생성: `uv run alembic revision --autogenerate -m "<변경 내용>"`
 - 마이그레이션 적용: `uv run alembic upgrade head`
-- 시세·분배금·국면 지표 수집: `uv run python -m app.market_data` (서비스 DB에는 담당 팀원만 실행. `docs/market-data.md`)
+- 시세·분배금·국면 지표 수집: `uv run python -m app.market_data` (서비스 DB에는 예약 작업 워커가 뜨기 전까지 담당 팀원만 실행. `docs/market-data.md`)
 
-EC2 서버 (저장소 루트에서. 처음 설정과 현재 단계는 `docs/infra.md`의 "개발 서버 구축")
-- 서비스 DB 실행: `docker compose -f deploy/compose.yaml up -d`
+EC2 서버 (저장소 루트에서. 처음 설정과 단계는 `docs/infra.md`의 "서버 구축")
+- `.env`의 `COMPOSE_PROFILES`에 정한 단계까지 실행: `docker compose --env-file .env -f deploy/compose.yaml up -d`
+- 배포·되돌리기(평소에는 CD가 합니다): `sudo deploy/deploy.sh <커밋 SHA>`
 
 프론트엔드 (`frontend/`에서)
 - 의존성 설치: `npm install`

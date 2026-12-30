@@ -84,6 +84,13 @@
     "regenerate": ["생성"],
     "note": "HRP는 포트폴리오를 만들 때만 계산함. 국면 전환 때는 새 ETF가 이전 ETF의 비중을 물려받음(docs/macro.md). 상장 후 경과 기간은 선정 기간과 같음(docs/universe.md)"
   },
+  "ranking": { "default_count": 3, "trade_value_days": 20, "return_months": 3, "volatility_months": 12 },
+  "sizes": { "main": 0.6, "small": 0.1, "step": 0.05 },
+  "risk_levels": {
+    "안정": { "채권": 0.5, "현금성": 0.2 },
+    "중립": { "채권": 0.5 },
+    "적극": { "채권": 0.2 }
+  },
   "checks": [
     { "check_id": "out_of_scope", "level": "차단", "action": "담지않고이유알림" },
     { "check_id": "weight_sum", "level": "조정", "action": "비율유지하며합계맞춤" },
