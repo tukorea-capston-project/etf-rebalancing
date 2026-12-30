@@ -1,4 +1,4 @@
-"""시세·분배금 DB 모델. 설계는 docs/market-data.md."""
+"""시세·분배금·지표 DB 모델. 설계는 docs/market-data.md."""
 
 from datetime import date, datetime
 from decimal import Decimal
@@ -26,7 +26,7 @@ class EtfDailyPrice(SQLModel, table=True):
     volume: int | None = Field(default=None, sa_type=BigInteger)  # ACC_TRDVOL
     trade_value: int | None = Field(default=None, sa_type=BigInteger)  # ACC_TRDVAL
     market_cap: int | None = Field(default=None, sa_type=BigInteger)  # MKTCAP
-    # INVSTASST_NETASST_TOTAMT
+    # INVSTASST_NETASST_TOTAMT. 하루 늦게 나와 가장 최근 영업일은 비어 있을 수 있다
     net_assets: int | None = Field(default=None, sa_type=BigInteger)
     listed_shares: int | None = Field(default=None, sa_type=BigInteger)  # LIST_SHRS
     index_name: str | None = None  # IDX_IND_NM
@@ -53,20 +53,30 @@ class PriceCollectionLog(SQLModel, table=True):
     saved_rows: int | None = None  # 그날 저장된 ETF 행 수 (영업일만)
     error: str | None = None  # 실패 사유 (실패만)
     checked_at: datetime = Field(sa_type=DateTime(timezone=True))  # 마지막 호출 시각
-    # 그날 응답의 ETF 전체를 저장했는지 (영업일만). 전체 저장으로 바꾸기 전에는 일부 ETF만
-    # 저장했으므로, 거짓인 영업일은 다시 받아 빠진 행을 채운다.
+    # 그날 응답의 ETF 전체를 순자산총액까지 저장했는지 (영업일만). 거짓인 영업일은 다시 받아
+    # 빠진 행과 순자산총액을 채운다.
     all_etfs_saved: bool = Field(
         default=False, sa_column_kwargs={"server_default": false()}
     )
 
 
+class KrxCallCount(SQLModel, table=True):
+    """하루에 쓴 KRX 호출 수(KST 날짜). 여러 번 실행해도 하루 한도를 넘지 않게 센다."""
+
+    __tablename__ = "krx_call_count"  # pyright: ignore[reportAssignmentType]
+
+    day: date = Field(primary_key=True)
+    calls: int
+
+
 class DistributionSource(StrEnum):
     YFINANCE = "yfinance"
+    KRX = "krx"  # KRX 기준가가 전일 종가보다 낮아진 금액
     OVERRIDE = "override"  # 보정 YAML
 
 
 class EtfDistribution(SQLModel, table=True):
-    """ETF 분배금. yfinance 값 위에 보정 YAML을 덮어 적용한 최종값이다. 2010-01-01 이후만 저장한다."""
+    """ETF 분배금. yfinance 값에 KRX 기준가와 보정 YAML을 적용한 최종값이다. 2010-01-01 이후만 저장한다."""
 
     __tablename__ = "etf_distribution"  # pyright: ignore[reportAssignmentType]
 
@@ -74,3 +84,16 @@ class EtfDistribution(SQLModel, table=True):
     ex_date: date = Field(primary_key=True)  # 분배락일
     amount: Decimal = Field(sa_type=Numeric)  # 주당 분배금(세전, 원)
     source: DistributionSource = Field(sa_type=String)
+
+
+class IndicatorValue(SQLModel, table=True):
+    """금리·지수 같은 날짜별 값. 이미 저장한 값과 발표 시각은 덮어쓰지 않는다."""
+
+    __tablename__ = "indicator_value"  # pyright: ignore[reportAssignmentType]
+
+    indicator_id: str = Field(primary_key=True, max_length=50)
+    period: date = Field(primary_key=True)  # 기준일
+    value: Decimal = Field(sa_type=Numeric)
+    source: str
+    released_at: datetime = Field(sa_type=DateTime(timezone=True))
+    fetched_at: datetime = Field(sa_type=DateTime(timezone=True))

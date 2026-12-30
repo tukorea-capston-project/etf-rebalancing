@@ -8,7 +8,7 @@ import pandas as pd
 import pytest
 from yfinance.exceptions import YFPricesMissingError, YFTickerMissingError
 
-from app.market_data.service import Distribution, FetchError
+from app.market_data.sources import Distribution, FetchError
 from app.market_data.yahoo import YahooDistributionSource
 
 
