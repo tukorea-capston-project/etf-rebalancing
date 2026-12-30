@@ -1,0 +1,22 @@
+# CloudFront에서 온 /api 요청을 API 서버로 넘긴다. 설계는 docs/infra.md 공개 범위와 HTTPS.
+# ORIGIN_DOMAIN(예: origin.<도메인>)과 ACME_EMAIL은 저장소 루트의 .env에서 온다.
+{
+	email {$ACME_EMAIL}
+}
+
+{$ORIGIN_DOMAIN} {
+	tls {
+		issuer acme {
+			# 443은 CloudFront에만 열려 있어 TLS 검증이 닿지 않는다. 80 포트의 HTTP 검증만 쓴다
+			disable_tlsalpn_challenge
+		}
+	}
+
+	handle /api/* {
+		reverse_proxy api:8000
+	}
+	# 정적 파일은 S3가 맡는다. 그 밖의 주소(/health, /docs 등)는 밖에 보이지 않게 한다
+	handle {
+		respond 404
+	}
+}

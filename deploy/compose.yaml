@@ -1,10 +1,30 @@
-# EC2 서버용 Compose. 설정은 저장소 루트의 .env를 읽습니다 (팀원 PC와 같은 .env.example 기준).
-# 지금은 개발 서버 단계라 서비스 DB만 띄웁니다. 백엔드는 각 팀원 PC에서 띄우고 이 DB에 붙습니다.
-# Caddy, API 서버, 워커는 필요해질 때 추가합니다 (docs/infra.md "개발 서버 구축").
+# EC2 서버용 Compose. 설정은 저장소 루트의 .env를 읽습니다. 처음 설정과 단계는 docs/infra.md "서버 구축".
 #
-# 실행 (저장소 루트에서): docker compose -f deploy/compose.yaml up -d
+# 저장소 루트에서 (--env-file은 아래 ${...} 자리를 채우는 데 필요합니다):
+#   서비스 DB만:           docker compose --env-file .env -f deploy/compose.yaml up -d
+#   백엔드까지:            docker compose --env-file .env -f deploy/compose.yaml --profile app up -d
+#   인터넷 공개(Caddy)까지: docker compose --env-file .env -f deploy/compose.yaml --profile app --profile public up -d
+# 배포는 deploy/deploy.sh가 합니다. .env의 COMPOSE_PROFILES(app 또는 app,public)로 어디까지 띄울지 정합니다.
 #
 # 15432 포트는 EC2 보안그룹에서 열지 않습니다. 팀원은 Tailscale 주소로 접속합니다.
+
+name: deploy # 볼륨 이름(deploy_db-data)이 바뀌지 않게 고정합니다
+
+x-backend: &backend
+  image: ghcr.io/tukorea-capston-project/etf-rebalancing-backend:${IMAGE_TAG:-latest}
+  env_file: ../.env
+  environment: &backend-env
+    # 같은 Compose 안의 DB에 붙습니다. .env의 주소는 팀원 PC용입니다
+    POSTGRES_HOST: db
+    POSTGRES_PORT: "5432"
+    AWS_DEFAULT_REGION: ${AWS_REGION:-ap-northeast-2} # KMS
+  depends_on:
+    db:
+      condition: service_healthy
+  restart: unless-stopped
+  logging: &logging
+    driver: json-file
+    options: { max-size: 10m, max-file: "5" }
 
 services:
   db:
@@ -21,7 +41,73 @@ services:
       timeout: 3s
       retries: 10
     restart: unless-stopped
+    logging: *logging
+
+  # 배포할 때 deploy.sh가 한 번 실행하고 끝냅니다. up으로는 뜨지 않습니다
+  migrate:
+    <<: *backend
+    profiles: [migrate]
+    command: ["alembic", "upgrade", "head"]
+    restart: "no"
+
+  api:
+    <<: *backend
+    profiles: [app]
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request as r; r.urlopen('http://127.0.0.1:8000/health', timeout=4)"
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 20s
+
+  # 두 워커는 서버 전체에서 하나씩만 띄웁니다. scale을 늘리지 않습니다 (docs/architecture.md)
+  scheduler:
+    <<: *backend
+    profiles: [app]
+    command: ["python", "-m", "app.worker.scheduler"]
+    volumes:
+      - ../backend/data:/srv/backend/data:ro # FreeSIS 엑셀(docs/market-data.md). 없어도 된다
+    environment:
+      <<: *backend-env
+      WORKER_ENABLED: "true"
+    # 주문을 보내고 기록하는 중이면 끝낼 시간을 줍니다
+    stop_grace_period: 60s
+
+  backtest:
+    <<: *backend
+    profiles: [app]
+    command: ["python", "-m", "app.worker.backtest"]
+    environment:
+      <<: *backend-env
+      WORKER_ENABLED: "true"
+    # 예약 작업 워커의 계산 시간을 지킵니다 (잠정)
+    cpus: 1.0
+    cpu_shares: 256
+
+  caddy:
+    image: caddy:2.11
+    profiles: [public]
+    environment:
+      ORIGIN_DOMAIN: ${ORIGIN_DOMAIN:-}
+      ACME_EMAIL: ${ACME_EMAIL:-}
+    ports:
+      - "80:80" # Let's Encrypt 인증서 검증
+      - "443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+    depends_on:
+      api:
+        condition: service_healthy
+    restart: unless-stopped
+    logging: *logging
 
 volumes:
   # 서비스 DB 데이터. 컨테이너를 지워도 남습니다. `docker compose down -v`는 데이터를 지우므로 쓰지 않습니다.
   db-data:
+  # 발급받은 인증서. 지우면 다시 발급받아야 하고 Let's Encrypt 발급 한도에 걸릴 수 있습니다.
+  caddy-data:
