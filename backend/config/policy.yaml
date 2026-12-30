@@ -1,0 +1,69 @@
+# 운용 규칙(정책). 필드의 뜻은 docs/json-files.md, 값의 근거는 docs/strategy-schema.md.
+# 백테스트 비용(수수료·슬리피지)은 backtest.yaml에 따로 둔다.
+version: 1
+
+dialog:
+  max_question_rounds: 3
+  max_llm_retries: 2
+
+defaults:
+  cash: 0.0
+  band: { abs: 0.05, rel: 0.25 }
+
+construction:
+  selection_weeks: 104
+  # 기본 묶음 세트(예시). 구성은 미정이다.
+  default_groups:
+    - { asset_class: "주식", region: "국내", sector: "시장대표" }
+    - { asset_class: "주식", region: "미국", sector: "시장대표" }
+    - { asset_class: "채권", region: "국내", sector: "국채" }
+  # 질문을 다 쓰고도 정해지지 않을 때 더하는 현금성 묶음
+  cash_like_group: { asset_class: "현금성", region: "국내", sector: "CD·KOFR·머니마켓" }
+  limits:
+    max_weight_per_etf: 0.5 # 잠정
+    min_weight_per_etf: 0.05 # 잠정
+    max_etfs: 10
+    max_groups: 10
+
+# 순위로 고르기. 값은 모두 잠정이다.
+ranking:
+  default_count: 3 # 개수를 말하지 않았을 때
+  trade_value_days: 20 # 평균 거래대금을 재는 영업일 수
+  return_months: 3 # "요즘 많이 오른"의 기간
+  volatility_months: 12
+
+# 숫자 없이 말한 비중(%). 모두 잠정이다.
+sizes:
+  main: 60 # "위주". 여럿이면 합쳐서 60%이고, ETF 하나는 최대 비중까지만 담는다
+  small: 10 # "조금". 하나마다
+  step: 5 # "조금 늘려줘", "조금 줄여줘"로 바꿀 폭
+
+# 성향을 묻는 질문의 답 → 자산군 비중(%). 적지 않은 나머지는 주식 등 위험자산이 나눠 갖는다. 잠정이다.
+risk_levels:
+  안정: { 채권: 50, 현금성: 20 }
+  중립: { 채권: 50 }
+  적극: { 채권: 20 }
+
+checks:
+  horizon_risk: { horizon_months_under: 36, risk_asset_over: 0.0 } # 잠정
+
+# 거시판단 기준값. 근거는 docs/macro.md 기준값. 백테스트 결과를 보고 고치지 않는다.
+macro:
+  zscore_window_weeks: 260
+  change_windows_weeks: [4, 13, 52]
+  z_clip: 3
+  stale_days: 14 # 잠정
+  axis: { enter: 1.0, exit: 0.0 }
+  hedge_cost: { enter: 1.0, exit: 0.0 } # 연 %p
+  correlation: { enter: 0.12, exit: 0.0 }
+  correlation_days: 252
+  event_enter: 2.0
+  switch_lambda: 100
+  tilt: 0.2
+
+# 주문 시각과 주문 전 점검. 근거는 docs/trading.md 주문 실행
+trading:
+  sell_from: "14:30"
+  sell_cancel: "14:50"
+  buy_cancel: "15:15"
+  max_premium: 0.01 # 매수 가격이 NAV보다 이만큼 넘게 비싸면 보류한다(잠정)
