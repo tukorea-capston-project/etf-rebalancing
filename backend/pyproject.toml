@@ -5,8 +5,12 @@ description = "자연어 전략 기반 국내 ETF 리밸런싱 시스템 백엔�
 requires-python = ">=3.13"
 dependencies = [
     "alembic>=1.20.1",
+    "boto3>=1.45.10",
+    "cryptography>=51.0.1",
     "fastapi[standard]>=0.163.0",
     "httpx>=0.28.1",
+    "numpy>=2.5.5",
+    "openpyxl>=3.1.5",
     "psycopg[binary]>=3.3.9",
     "pydantic-settings>=2.16.3",
     "pyyaml>=6.0.3",
@@ -32,5 +36,7 @@ dev = [
     "pyright>=1.1.414",
     "pytest>=9.2.0",
     "ruff>=0.17.5",
+    "types-boto3>=1.45.10",
+    "types-openpyxl>=3.1.5.20261229",
     "types-pyyaml>=6.0.12.20261113",
 ]
