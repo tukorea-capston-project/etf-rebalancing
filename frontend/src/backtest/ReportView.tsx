@@ -4,6 +4,7 @@ import type { Job, MacroReport, Report, Run, RunResult } from "../shared/types";
 import { Card, Segments } from "../shared/ui";
 import type { Point } from "./chart";
 import { LineChart } from "./LineChart";
+import { RobustnessCard } from "./RobustnessCard";
 import { TradeTable } from "./TradeTable";
 
 const FEW_TRADES = 10;
@@ -45,6 +46,7 @@ export function ReportView({ job, report: r }: { job: Job; report: Report }) {
       </div>
       {job.runs && job.runs.length > 1 && <Runs job={job} runs={job.runs} />}
       {macro ? <Switches macro={macro} /> : <Trades report={r} />}
+      {macro && r.robustness && <RobustnessCard robustness={r.robustness} />}
       <p className="note">
         그날까지 알 수 있던 정보만 써서 계산했어요. 과거 결과가 앞으로의 수익을
         보장하지는 않아요.

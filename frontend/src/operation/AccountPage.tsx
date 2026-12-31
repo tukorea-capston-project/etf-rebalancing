@@ -164,6 +164,8 @@ function Register({ mode }: { mode: Mode }) {
       <p className="note">
         한국투자증권 KIS Developers에서 {MODE[mode]}투자용으로 발급받은 값을
         적어 주세요. 암호화해 저장하고 화면에 다시 보여 주지 않아요.
+        {mode === "mock" &&
+          " 계좌번호는 실제 계좌가 아니라 모의투자를 신청하고 받은 번호예요."}
       </p>
       <ErrorText>{error}</ErrorText>
       <button type="submit" disabled={busy}>

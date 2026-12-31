@@ -86,6 +86,7 @@ export interface Area {
 export interface Draft {
   draft_id: string;
   status: "질문중" | "확인대기" | "확정";
+  asked?: string | null; // 마지막 문장에 질문이 있었으면 그 문장
   turns: { turn_id: string; text: string }[];
   slots: {
     goal: Slot<string> | null;
@@ -130,6 +131,11 @@ export interface DraftView {
   rebalance_text: string | null;
   base_revision: number | null;
   notices: string[];
+}
+
+export interface Reply {
+  text: string;
+  sources: string[]; // 근거로 쓴 사전 항목
 }
 
 export interface Strategy {
@@ -228,6 +234,32 @@ export interface Report extends RunResult {
   names: Record<string, string>; // 종목코드 → 종목명
   groups: Record<string, string>; // 종목코드 → 묶음 이름
   macro?: MacroReport | null;
+  robustness?: Robustness | null;
+}
+
+export interface VariantMetrics {
+  cagr: number;
+  mdd: number;
+  sharpe: number | null;
+  turnover: number;
+  switches: number;
+}
+
+/** 국면 판단의 기준값을 하나씩 바꿔 돌린 결과와 과최적화 확률. */
+export interface Robustness {
+  skipped_reason: string | null; // 있으면 계산하지 않은 것입니다
+  start: string | null;
+  end: string | null;
+  chosen: VariantMetrics | null;
+  chosen_labels: Record<string, string>; // 항목 → 정한 값
+  rows: { name: string; label: string; metrics: VariantMetrics }[];
+  pbo: {
+    skipped_reason: string | null;
+    value: number | null;
+    best_sharpe: number | null;
+    rest_sharpe: number | null;
+    loss_probability: number | null;
+  } | null;
 }
 
 export interface Job extends JobSummary, VersionKey {
@@ -307,6 +339,21 @@ export interface BalanceView {
   total: number;
   cash: number;
   holdings: HoldingView[];
+}
+
+/** 보유 ETF가 담은 종목을 평가액 기준으로 합친 것. */
+export interface LookThrough {
+  components: { code: string; name: string; weight: number; etfs: string[] }[];
+  etfs: {
+    code: string;
+    name: string;
+    weight: number;
+    count: number | null; // 조회하지 못했으면 null
+    received: number;
+    known: number;
+  }[];
+  cash: number;
+  unknown: number;
 }
 
 /** 실행하기 전에 확인받을 내용. */

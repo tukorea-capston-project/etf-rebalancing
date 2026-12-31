@@ -1,8 +1,9 @@
 import { useState } from "react";
-import { api } from "../shared/api";
+import { api, ApiError } from "../shared/api";
 import { useAction } from "../shared/hooks";
 import { goTo } from "../shared/route";
 import { ErrorText, Stepper } from "../shared/ui";
+import { QuestionAnswer } from "./QuestionAnswer";
 import { SayBox } from "./SayBox";
 
 const EXAMPLES = [
@@ -16,12 +17,19 @@ const EXAMPLES = [
 export function NewPage() {
   const { busy, error, run } = useAction();
   const [reading, setReading] = useState(false);
+  const [asked, setAsked] = useState<string | null>(null);
 
   function create(text?: string) {
     setReading(text !== undefined);
+    setAsked(null);
     void run(async () => {
-      const { draft } = await api.createDraft(text);
-      goTo("drafts", draft.draft_id);
+      try {
+        const { draft } = await api.createDraft(text);
+        goTo("drafts", draft.draft_id);
+      } catch (e) {
+        if (!(e instanceof ApiError && e.isQuestion && text)) throw e;
+        setAsked(text);
+      }
     });
   }
 
@@ -42,6 +50,7 @@ export function NewPage() {
           onSend={create}
         />
         <ErrorText>{error}</ErrorText>
+        {asked && <QuestionAnswer key={asked} text={asked} />}
         {error && (
           <button
             type="button"

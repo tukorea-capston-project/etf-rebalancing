@@ -10,8 +10,8 @@ import { AuthPage } from "./auth/AuthPage";
 import { BacktestPage } from "./backtest/BacktestPage";
 import { Shell } from "./layout/Shell";
 import { AccountPage } from "./operation/AccountPage";
+import { ComponentsPage } from "./operation/ComponentsPage";
 import { DashboardPage, OrdersPage } from "./operation/LivePages";
-import { PendingPage } from "./operation/PendingPage";
 import { SafetyPage } from "./operation/SafetyPage";
 import { StartPage } from "./operation/StartPage";
 import { RegimePage } from "./regime/RegimePage";
@@ -40,7 +40,7 @@ function pageOf([page, id, tab]: string[]): ReactNode {
     case "orders":
       return <OrdersPage />;
     case "holdings":
-      return <PendingPage />;
+      return <ComponentsPage />;
     case "safety":
       return <SafetyPage />;
     case "regime":
