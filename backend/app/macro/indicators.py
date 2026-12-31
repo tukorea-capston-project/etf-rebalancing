@@ -14,6 +14,7 @@ from pydantic import BaseModel
 from sqlmodel import Session, col, func, select
 
 from app.macro.regimes import Axis, MacroPolicy
+from app.macro.statements import last_fetched, load_stances
 from app.market_data.models import IndicatorValue
 
 Array = NDArray[np.float64]
@@ -32,6 +33,7 @@ RAW_SERIES = (
     "margin_loan",
     "deposits",
 )
+POLICY_STANCE = "bok_statement"
 _TURBULENCE = ("kospi", "ktb10y", "usdkrw", "sp500", "us10y")
 _YIELDS = {"ktb10y", "us10y"}
 _MAD_TO_STD = 1.4826
@@ -70,6 +72,11 @@ def load_indicators(session: Session) -> IndicatorData:
         rows[v.indicator_id].append(
             (v.period.toordinal(), float(v.value), v.released_at.timestamp())
         )
+    if stances := load_stances(session):
+        rows[POLICY_STANCE] = [
+            (s.meeting_date.toordinal(), s.direction, s.released_at.timestamp())
+            for s in stances
+        ]
     return IndicatorData(
         {
             name: RawSeries(
@@ -92,7 +99,7 @@ def latest_fetch(session: Session) -> datetime | None:
         ).one()
         for name in RAW_SERIES
     ]
-    known = [f for f in fetched if f is not None]
+    known = [f for f in [*fetched, last_fetched(session)] if f is not None]
     needed = fetched[RAW_SERIES.index("ktb10y")], fetched[RAW_SERIES.index("us10y")]
     return max(known) if None not in needed else None
 
@@ -121,6 +128,15 @@ class IndicatorView:
         found = values[np.maximum(i, 0)]
         too_old = days - periods[np.maximum(i, 0)] > stale_days
         return np.where((i < 0) | too_old, np.nan, found)
+
+    def stance(self, weeks: int) -> Array | None:
+        """주마다의 금통위 정책 방향. 다음 결정문까지 유지하므로 오래된 값도 쓴다."""
+        periods, values = self.known.get(POLICY_STANCE, (np.array([]), np.array([])))
+        if not len(periods):
+            return None
+        days = self.day - 7 * np.arange(weeks - 1, -1, -1)
+        i = np.searchsorted(periods, days, side="right") - 1
+        return np.where(i < 0, np.nan, values[np.maximum(i, 0)])
 
     def weekly(
         self, names: Sequence[str], weeks: int, stale_days: int
@@ -326,16 +342,17 @@ INDICATORS = [
         lambda p: p.zscore_window_weeks + 1,
     ),
 ]
-# LLM이 만드는 지표(뉴스 분위기 점수, 금통위 결정문 판정)는 아직 수집하지 않는다
-LLM_INDICATORS = ("news_mood", "bok_statement")
+NEWS_MOOD = "news_mood"  # 아직 수집하지 않아 늘 받지 못한 지표로 남긴다
 INDICATOR_NAMES = {i.indicator_id: i.name for i in INDICATORS} | {
     "hedge_cost": "환헤지 비용(한미 단기금리차)",
     "stock_bond_corr": "주식·채권 상관계수",
     "us_stock_bond_corr": "미국 주식·채권 상관계수",
-    "news_mood": "뉴스 헤드라인 분위기 점수",
-    "bok_statement": "금통위 결정문 정책 방향 판정",
+    NEWS_MOOD: "뉴스 헤드라인 분위기 점수",
+    POLICY_STANCE: "금통위 정책 방향",
 }
-INDICATOR_AXES = {i.indicator_id: i.axes for i in INDICATORS}
+INDICATOR_AXES = {i.indicator_id: i.axes for i in INDICATORS} | {
+    POLICY_STANCE: (Axis.RATE,)
+}
 
 
 def _with_level(series: Array, policy: MacroPolicy) -> tuple[float, Array | None]:
@@ -369,6 +386,18 @@ def assess(view: IndicatorView, policy: MacroPolicy) -> Assessment:
         for axis in item.axes:
             by_axis.setdefault(axis, []).append(signed)
 
+    # 금통위 정책 방향은 범주라 Z-Score 없이 ±1을 그대로 평균에 넣는다
+    stance = view.stance(window)
+    if stance is None:
+        result.missing.append(POLICY_STANCE)
+    else:
+        by_axis.setdefault(Axis.RATE, []).append(stance)
+        result.readings[POLICY_STANCE] = IndicatorReading(
+            value=float(stance[-1]),
+            contribution=float(stance[-1]),
+            period=date.fromordinal(int(view.known[POLICY_STANCE][0][-1])),
+        )
+
     for axis, columns in by_axis.items():
         score = _restandardize(np.mean(columns, axis=0))
         if score is not None:
@@ -398,7 +427,7 @@ def assess(view: IndicatorView, policy: MacroPolicy) -> Assessment:
         result.readings[name] = IndicatorReading(
             value=found[0], period=date.fromordinal(found[1])
         )
-    result.missing += LLM_INDICATORS
+    result.missing.append(NEWS_MOOD)
     return result
 
 

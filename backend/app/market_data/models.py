@@ -4,7 +4,7 @@ from datetime import date, datetime
 from decimal import Decimal
 from enum import StrEnum
 
-from sqlalchemy import BigInteger, DateTime, Numeric, String, false
+from sqlalchemy import BigInteger, DateTime, Numeric, String, Text, false
 from sqlmodel import Field, SQLModel
 
 
@@ -95,5 +95,18 @@ class IndicatorValue(SQLModel, table=True):
     period: date = Field(primary_key=True)  # 기준일
     value: Decimal = Field(sa_type=Numeric)
     source: str
+    released_at: datetime = Field(sa_type=DateTime(timezone=True))
+    fetched_at: datetime = Field(sa_type=DateTime(timezone=True))
+
+
+class PolicyStatement(SQLModel, table=True):
+    """금통위 통화정책방향 결정문. 정책 방향은 app/macro/statements.py가 정한다."""
+
+    __tablename__ = "policy_statement"  # pyright: ignore[reportAssignmentType]
+
+    meeting_date: date = Field(primary_key=True)
+    title: str
+    text: str = Field(sa_type=Text)  # 표지를 포함해 파일에서 뽑은 글자
+    file_type: str  # 본문을 뽑은 파일(pdf, hwp)
     released_at: datetime = Field(sa_type=DateTime(timezone=True))
     fetched_at: datetime = Field(sa_type=DateTime(timezone=True))
