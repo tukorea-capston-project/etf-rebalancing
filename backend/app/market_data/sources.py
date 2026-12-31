@@ -8,9 +8,12 @@ from collections import Counter
 from dataclasses import dataclass, field
 from datetime import date
 from decimal import Decimal
-from typing import Protocol
+from typing import TYPE_CHECKING, Protocol
 
 from app.market_data.models import CollectionStatus
+
+if TYPE_CHECKING:
+    from app.market_data.bok import Meeting, Statement
 
 
 @dataclass(frozen=True)
@@ -88,6 +91,14 @@ class VkospiSource(Protocol):
         ...
 
 
+class StatementSource(Protocol):
+    def meetings(self, year: int) -> list["Meeting"]:
+        """그해에 결정문이 올라온 회의(날짜순)."""
+        ...
+
+    def fetch_statement(self, meeting: "Meeting") -> "Statement": ...
+
+
 @dataclass
 class CollectionReport:
     krx_calls: int = 0
@@ -97,6 +108,7 @@ class CollectionReport:
     refilled_days: int = 0  # ETF 전체를 다시 받아 빠진 행을 채운 영업일 수
     distribution_codes_updated: int = 0
     indicator_rows: int = 0
+    statements: int = 0
     warnings: list[str] = field(default_factory=list)
 
     @property

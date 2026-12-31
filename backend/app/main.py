@@ -19,7 +19,7 @@ from app.market_data.calendar import CalendarError
 from app.market_data.router import router as market_router
 from app.strategy.draft import DraftError
 from app.strategy.router import router as strategy_router
-from app.strategy.service import NotFoundError
+from app.strategy.service import NotFoundError, QuestionOnlyError
 from app.trading.broker import BrokerError
 from app.trading.credentials import CredentialError
 from app.trading.router import router as trading_router
@@ -60,7 +60,9 @@ def _show_message(_: Request, e: Exception) -> JSONResponse:
     status = next(code for kind, code in _STATUS.items() if isinstance(e, kind))
     # 확인을 받으면 되는 요청인지 화면이 구분할 수 있게 한다
     needs = {"needs_confirmation": True} if isinstance(e, ConfirmationError) else {}
-    return JSONResponse({"detail": str(e), **needs}, status)
+    # 만들 내용 없이 질문만 있으면 화면이 질문으로 다시 보낸다
+    question = {"question": True} if isinstance(e, QuestionOnlyError) else {}
+    return JSONResponse({"detail": str(e), **needs, **question}, status)
 
 
 for error in _STATUS:

@@ -128,7 +128,36 @@ def test_만들_내용이_없는_문장이면_초안을_만들지_않는다(clie
     use_llm(intent("단순질문"))
     response = client.post("/api/drafts", json={"text": "S&P가 뭐예요?"})
     assert response.status_code == 422
-    assert "질문에 답하는 기능은 아직" in response.json()["detail"]
+    assert response.json()["question"] is True
+
+
+def test_질문은_사전에서_찾아_답하고_전략은_그대로_둔다(client: TestClient) -> None:
+    use_llm({"answer": "리밸런싱은 비중을 목표로 되돌리는 일이에요."})
+    reply = client.post("/api/questions", json={"text": "리밸런싱이 뭐예요?"}).json()
+    assert reply == {
+        "text": "리밸런싱은 비중을 목표로 되돌리는 일이에요.",
+        "sources": ["리밸런싱"],
+    }
+    view = ready_draft(client)
+    use_llm(intent("단순질문"))
+    path = f"/api/drafts/{view['draft']['draft_id']}"
+    asked = client.post(f"{path}/messages", json={"text": "밴드가 뭐예요?"}).json()
+    assert asked["draft"]["asked"] == "밴드가 뭐예요?"
+    assert asked["draft"]["holdings"] == view["draft"]["holdings"]
+    # LLM이 꺼져 있어도 사전 글은 보여 준다
+    reply = client.post("/api/questions", json={"text": "밴드가 뭐예요?"}).json()
+    assert "허용 폭" in reply["text"]
+
+
+def test_되묻는_중에_질문해도_되묻기가_이어진다(client: TestClient) -> None:
+    view = client.post("/api/drafts", json={}).json()
+    pending = view["draft"]["questions"][-1]
+    use_llm(intent("단순질문"), slots())  # 답일 수도 있어 칸도 읽는다
+    path = f"/api/drafts/{view['draft']['draft_id']}/messages"
+    after = client.post(path, json={"text": "밴드가 뭐예요?"}).json()
+    assert after["draft"]["asked"] == "밴드가 뭐예요?"
+    again = after["draft"]["questions"][-1]
+    assert (again["text"], again["answer"]) == (pending["text"], None)
 
 
 def test_문장으로_고치면_다시_계산한다(client: TestClient) -> None:

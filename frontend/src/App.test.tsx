@@ -1,9 +1,11 @@
 import { renderToString } from "react-dom/server";
 import { afterEach, expect, test, vi } from "vitest";
 import { ReportView } from "./backtest/ReportView";
+import { RobustnessCard } from "./backtest/RobustnessCard";
 import demo from "./mocks/demo.json";
 import { latestApproved } from "./operation/preview";
 import { Accounts } from "./operation/AccountPage";
+import { Components } from "./operation/ComponentsPage";
 import { LiveDashboard, LiveOrders } from "./operation/LivePages";
 import { Dashboard } from "./operation/PreviewPages";
 import { Manage } from "./operation/StartPage";
@@ -19,6 +21,7 @@ import type {
 import { toForm, toRequest } from "./strategy/conditionForm";
 import { FlowTab, HoldingsTab, SummaryTab } from "./strategy/DraftTabs";
 import { toBlocks } from "./strategy/portfolio";
+import { AnswerText } from "./strategy/QuestionAnswer";
 import { Understood } from "./strategy/Understood";
 import { toRows } from "./strategy/rows";
 
@@ -179,6 +182,43 @@ test("운용 화면들이 서버 응답으로 그려진다", () => {
   expect(html).not.toMatch(/undefined|NaN/);
 });
 
+test("구성종목 화면은 합친 비중과 받지 못한 부분을 보여 준다", () => {
+  const found = {
+    components: [
+      { code: "005930", name: "삼성전자", weight: 0.2, etfs: ["가", "나"] },
+    ],
+    etfs: [
+      {
+        code: "069500",
+        name: "가",
+        weight: 0.6,
+        count: 201,
+        received: 30,
+        known: 0.8,
+      },
+      {
+        code: "360750",
+        name: "나",
+        weight: 0.3,
+        count: null,
+        received: 0,
+        known: 0,
+      },
+    ],
+    cash: 0.1,
+    unknown: 0.42,
+  };
+  const html = text(renderToString(<Components found={found} />));
+  expect(html).toContain("삼성전자20.0% 가 외 1개");
+  expect(html).toContain("받지 못한 부분 42.0%");
+  expect(html).toContain("201개 중 30개");
+  expect(html).toContain("조회하지 못함");
+  const empty = { components: [], etfs: [], cash: 1, unknown: 0 };
+  expect(text(renderToString(<Components found={empty} />))).toContain(
+    "아직 보유한 ETF가 없어요",
+  );
+});
+
 test("국면 화면은 받지 못한 지표를 드러낸다", () => {
   const macro = {
     as_of: "2026-12-24",
@@ -236,6 +276,45 @@ test("말하지 않은 기본 묶음만 빼기 버튼으로 뺄 수 있다", () 
   const removable = toRows(ranked).filter((r) => r.remove);
   expect(removable.map((r) => r.remove)).toEqual(["국내 채권 빼줘"]);
   expect(removable.every((r) => r.source === "기본값")).toBe(true);
+});
+
+test("기준값을 바꿔 본 결과와 과최적화 확률을 보여 준다", () => {
+  const { robustness } = job.report!;
+  const html = renderToString(<RobustnessCard robustness={robustness!} />);
+  expect(robustness!.rows).toHaveLength(22);
+  expect(html).toContain("정한 값 그대로");
+  expect(html).toContain("성적으로 기준값을 골랐다면");
+});
+
+test("견고성 표를 계산하지 못했으면 이유만 보여 준다", () => {
+  const html = renderToString(
+    <RobustnessCard
+      robustness={{
+        skipped_reason: "기간이 짧아요.",
+        start: null,
+        end: null,
+        chosen: null,
+        chosen_labels: {},
+        rows: [],
+        pbo: null,
+      }}
+    />,
+  );
+  expect(html).toContain("기간이 짧아요.");
+  expect(html).not.toContain("<table");
+});
+
+test("질문의 답에는 근거로 쓴 사전 항목을 붙인다", () => {
+  const html = text(
+    renderToString(
+      <AnswerText reply={{ text: "답이에요.", sources: ["밴드", "국면"] }} />,
+    ),
+  );
+  expect(html).toContain("찾아본 항목: 밴드, 국면");
+  const unknown = renderToString(
+    <AnswerText reply={{ text: "사전에 없어요.", sources: [] }} />,
+  );
+  expect(unknown).not.toContain("찾아본 항목");
 });
 
 test("비중 비교의 첫 칸은 종료일 목표가 아니라 확인한 전략이다", () => {

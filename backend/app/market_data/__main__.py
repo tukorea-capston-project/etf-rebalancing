@@ -25,6 +25,7 @@ def _print_report(report: CollectionReport) -> None:
         print(f"시세 수집 중단: {report.stopped_reason}")
     print(f"분배금 갱신 ETF: {report.distribution_codes_updated}")
     print(f"저장한 지표 값: {report.indicator_rows}")
+    print(f"저장한 금통위 결정문: {report.statements}")
     for warning in report.warnings:
         print(f"경고: {warning}")
 
@@ -34,7 +35,7 @@ def main(settings: Settings | None = None) -> int:
         prog="python -m app.market_data",
         description=(
             "KRX 시세·VKOSPI, yfinance 미국 지표·분배금, ECOS 금리·환율, "
-            "금융투자협회 통계를 수집해 DB에 저장한다. 빠진 날짜만 이어서 받는다."
+            "금융투자협회 통계, 금통위 결정문을 수집해 DB에 저장한다. 빠진 날짜만 이어서 받는다."
         ),
     )
     parser.parse_args()

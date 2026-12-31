@@ -7,7 +7,10 @@ from fastapi.testclient import TestClient
 from sqlmodel import Session
 
 from app.main import app
+from app.portfolio.rebalance import Position
+from app.trading.broker import Component, Components
 from app.trading.models import KisAccount
+from app.trading.planning import Market
 from app.trading.router import get_open_broker
 from tests.api import new_client, signed_up
 from tests.trading.conftest import PASSWORD, Desk
@@ -73,6 +76,39 @@ def test_주문_기록은_자기_것만_보인다(client: TestClient, desk: Desk
     assert {o["code"] for o in batch["orders"]} == set(desk.record.holdings)
     assert all(o["filled"] == o["quantity"] and o["name"] for o in batch["orders"])
     assert signed_up("b@example.com").get("/api/trading/orders").json() == []
+
+
+def test_구성종목은_여러_ETF를_합치고_받지_못한_부분을_드러낸다(
+    client: TestClient, desk: Desk
+) -> None:
+    broker = desk.accounts.mock
+    market = Market.load(desk.db)
+    codes = ("069500", "229200", "360750")
+    price = {c: market.last_price(c) or 0 for c in codes}
+    broker.held = {c: Position(10) for c in codes}
+    broker.cash = 0
+    samsung = Component("005930", "삼성전자", 0.5)
+    broker.inside = {
+        "069500": Components(201, [samsung, Component("000660", "SK하이닉스", 0.2)]),
+        "229200": Components(50, [samsung]),
+    }
+    found = client.get("/api/trading/components").json()
+    total = sum(price.values())
+    share = {c: p / total for c, p in price.items()}
+    first, second = found["components"]
+    assert first["code"] == "005930" and len(first["etfs"]) == 2
+    assert first["weight"] == pytest.approx(0.5 * (share["069500"] + share["229200"]))
+    assert second["weight"] == pytest.approx(0.2 * share["069500"])
+    # 조회하지 못한 ETF가 있어도 나머지는 보여 준다
+    assert {e["code"]: e["count"] for e in found["etfs"]} == {
+        "069500": 201,
+        "229200": 50,
+        "360750": None,
+    }
+    assert found["cash"] + found["unknown"] + first["weight"] + second[
+        "weight"
+    ] == pytest.approx(1)
+    assert new_client().get("/api/trading/components").status_code == 401
 
 
 def test_다른_사용자의_백테스트로는_시작할_수_없다(

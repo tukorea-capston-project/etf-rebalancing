@@ -14,6 +14,8 @@ from app.core.messages import InputError
 from app.market_data.calendar import MarketCalendar
 from app.portfolio.rebalance import CASH
 from app.trading import credentials, service
+from app.trading.broker import Broker
+from app.trading.components import HeldEtf, LookThrough, look_through
 from app.trading.credentials import OpenBroker, open_broker
 from app.trading.kis import KisCredential
 from app.trading.models import (
@@ -289,8 +291,25 @@ def get_operation(session: DbSession, user_id: UserId) -> OperationView:
 @router.get("/balance")
 def get_balance(session: DbSession, user_id: UserId, brokers: Brokers) -> BalanceView:
     """KIS 잔고. 모의는 전략이 쓰지 않는 예비금을 빼고 보여 준다."""
+    return _balance(session, user_id, brokers)[0]
+
+
+@router.get("/components")
+def get_components(
+    session: DbSession, user_id: UserId, brokers: Brokers
+) -> LookThrough:
+    """보유 ETF가 지금 담고 있는 종목. 저장하지 않고 볼 때마다 KIS에 묻는다."""
+    view, broker = _balance(session, user_id, brokers)
+    held = [HeldEtf(code=h.code, name=h.name, weight=h.weight) for h in view.holdings]
+    return look_through(broker, held, view.cash / view.total if view.total else 0.0)
+
+
+def _balance(
+    session: DbSession, user_id: int, brokers: OpenBroker
+) -> tuple[BalanceView, Broker]:
     operation = session.get(Operation, user_id) or Operation(user_id=user_id)
-    balance = brokers(session, user_id, KisMode(operation.mode)).balance()
+    broker = brokers(session, user_id, KisMode(operation.mode))
+    balance = broker.balance()
     market = Market.load(session)
     cash = (
         float(balance.cash)
@@ -315,7 +334,7 @@ def get_balance(session: DbSession, user_id: UserId, brokers: Brokers) -> Balanc
         for c, p in balance.positions.items()
     ]
     session.commit()
-    return BalanceView(total=total, cash=cash, holdings=holdings)
+    return BalanceView(total=total, cash=cash, holdings=holdings), broker
 
 
 @router.get("/operation/start-preview")

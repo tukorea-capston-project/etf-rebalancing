@@ -162,6 +162,9 @@ class Draft(Model):
     questions: list[AskedQuestion] = Field(default_factory=list)
     issues: list[Issue] = Field(default_factory=list)
     notices: list[str] = Field(default_factory=list)  # 마지막 문장에서 반영하지 못한 말
+    asked: str | None = (
+        None  # 마지막 문장에 질문이 있었으면 그 문장. 답은 저장하지 않는다
+    )
     holdings: list[DraftHolding] = Field(default_factory=list)
     cash_percent: int = 0
     asset_classes: dict[AssetClass, int] = Field(default_factory=dict)  # 조정한 뒤의 값

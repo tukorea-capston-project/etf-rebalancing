@@ -20,6 +20,8 @@ from app.trading.broker import (
     Balance,
     BrokerError,
     BrokerOrder,
+    Component,
+    Components,
     OrderReceipt,
     OrderUnknownError,
     Quote,
@@ -29,6 +31,7 @@ from app.trading.broker import (
 _TRADING = "/uapi/domestic-stock/v1/trading"
 _QUOTES = "/uapi/domestic-stock/v1/quotations"
 _TOO_MANY = "EGW00201"  # 초당 호출 초과. 주문이 접수되기 전에 거절된다
+_TOKEN_TOO_SOON = "EGW00133"
 _INTERVAL = {KisMode.MOCK: 0.5, KisMode.REAL: 0.06}
 _MAX_TRIES = 5
 _MAX_PAGES = 20
@@ -68,6 +71,10 @@ def issue_token(
     token = body.get("access_token") if isinstance(body, dict) else None
     if not token:
         code = body.get("error_code", "") if isinstance(body, dict) else ""
+        if code == _TOKEN_TOO_SOON:
+            raise BrokerError(
+                "KIS 접근 토큰은 1분에 한 번만 받을 수 있습니다. 1분 뒤 다시 시도해 주세요."
+            )
         raise BrokerError(
             "KIS가 접근 토큰을 발급하지 않았습니다. 앱키와 시크릿을 확인해 주세요."
             + (f" ({code})" if code else "")
@@ -197,6 +204,34 @@ class KisClient:
             # 58은 거래정지, temp_stop_yn은 일시 정지
             halted=now.get("iscd_stat_cls_code") == "58"
             or now.get("temp_stop_yn") == "Y",
+        )
+
+    def components(self, code: str) -> Components:
+        body = self._get(
+            "/uapi/etfetn/v1/quotations/inquire-component-stock-price",
+            "FHKST121600C0",
+            {
+                "FID_COND_MRKT_DIV_CODE": "J",
+                "FID_INPUT_ISCD": code,
+                "FID_COND_SCR_DIV_CODE": "11216",
+            },
+        ).json()
+        etf = body["output1"]
+        # 응답의 비중(etf_cnfg_issu_rlim)은 값이 나온 종목끼리의 비율이라, 주식이 절반인
+        # 채권혼합 ETF도 합이 100%다. 설정단위(CU)의 순자산으로 나눠 실제 비중을 구한다
+        unit = float(etf["nav"] or 0) * int(etf["etf_cu_unit_scrt_cnt"] or 0)
+        rows = body.get("output2") or []
+        return Components(
+            count=int(etf["etf_cnfg_issu_cnt"] or 0),
+            items=[
+                Component(
+                    row["stck_shrn_iscd"],
+                    row["hts_kor_isnm"].strip(),
+                    float(row["etf_cnfg_issu_avls"]) / unit,
+                )
+                for row in rows
+                if unit and float(row["etf_cnfg_issu_avls"] or 0) > 0
+            ],
         )
 
     def orders(self, day: date) -> list[BrokerOrder]:

@@ -36,6 +36,21 @@ class Quote:
 
 
 @dataclass(frozen=True)
+class Component:
+    code: str
+    name: str
+    weight: float  # ETF 순자산에서 차지하는 비중
+
+
+@dataclass(frozen=True)
+class Components:
+    """지금 ETF가 담고 있는 종목. 받을 수 있는 것만 들어 있다(docs/market-data.md 구성종목)."""
+
+    count: int  # 현금까지 센 전체 구성 수
+    items: list[Component]
+
+
+@dataclass(frozen=True)
 class OrderReceipt:
     order_no: str
     branch_no: str  # 정정·취소할 때 함께 보낸다
@@ -69,6 +84,8 @@ class Broker(Protocol):
         ...
 
     def quote(self, code: str) -> Quote: ...
+
+    def components(self, code: str) -> Components: ...
 
     def place(
         self, side: Side, code: str, quantity: int, price: int

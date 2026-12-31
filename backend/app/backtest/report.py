@@ -14,6 +14,7 @@ from app.backtest.metrics import (
     worst_drawdown,
     yearly_returns,
 )
+from app.backtest.robustness import Robustness
 from app.backtest.service import (
     BacktestResult,
     DailyPoint,
@@ -43,10 +44,7 @@ class SwitchView(BaseModel):
 
 
 class MacroReport(BaseModel):
-    """거시판단 운용 결과. 같은 기간·금액·비용으로 돌려 고정비중 운용과 비교한다.
-
-    LLM 지표(뉴스 분위기, 금통위 결정문)는 아직 수집하지 않아 뺀 채로 판단한다.
-    """
+    """거시판단 운용 결과. 같은 기간·금액·비용으로 돌려 고정비중 운용과 비교한다."""
 
     active_from: date | None  # 거시판단이 작동하기 시작한 날
     metrics: Metrics
@@ -94,6 +92,7 @@ class BacktestReport(BaseModel):
     names: dict[str, str]
     groups: dict[str, str]
     macro: MacroReport | None = None  # 국면 지표를 수집하지 않았으면 None
+    robustness: Robustness | None = None  # 거시판단 운용이 있을 때만 계산한다
 
 
 def make_report(
@@ -103,6 +102,7 @@ def make_report(
     strategy: Strategy,
     macro: BacktestResult | None = None,
     missing_indicators: Sequence[str] = (),
+    robustness: Robustness | None = None,
 ) -> BacktestReport:
     codes = {
         *strategy.target_weights(),
@@ -136,6 +136,7 @@ def make_report(
         names={c: panel.label(c, t)[0] for c in codes if c in panel.index},
         groups={c: g.label for c, g in groups.items() if g},
         macro=_macro_report(macro, panel, missing_indicators) if macro else None,
+        robustness=robustness,
     )
 
 

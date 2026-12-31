@@ -60,6 +60,18 @@ def judge(
     regular: bool,
 ) -> Judgement:
     assessment = assess(data.view(as_of, judged_at), policy)
+    return _decide(assessment, before, as_of, judged_at, policy, regular=regular)
+
+
+def _decide(
+    assessment: Assessment,
+    before: Regimes,
+    as_of: date,
+    judged_at: datetime,
+    policy: MacroPolicy,
+    *,
+    regular: bool,
+) -> Judgement:
     after = (
         judge_regular(before, assessment.scores, assessment.correlations, policy)
         if regular
@@ -75,18 +87,39 @@ def judge(
     )
 
 
-def replay(
+def _following(days: Sequence[date]) -> list[date]:
+    """영업일마다의 다음 영업일. 마지막 날은 다음 평일로 본다."""
+    return [*days[1:], _next_weekday(days[-1])] if days else []
+
+
+def assess_days(
     data: IndicatorData, business_days: Sequence[date], policy: MacroPolicy
+) -> list[Assessment]:
+    """영업일마다의 축 점수. 점수는 진입·복귀 기준이나 앞날의 국면과 관계없다."""
+    return [
+        assess(data.view(day, datetime.combine(following, JUDGE_TIME, KST)), policy)
+        for day, following in zip(business_days, _following(business_days), strict=True)
+    ]
+
+
+def replay(
+    data: IndicatorData,
+    business_days: Sequence[date],
+    policy: MacroPolicy,
+    assessments: Sequence[Assessment] | None = None,
 ) -> list[Judgement]:
-    """모든 축이 중립인 상태에서 시작해 영업일마다 차례로 판단한다."""
+    """모든 축이 중립인 상태에서 시작해 영업일마다 차례로 판단한다.
+
+    이미 계산한 축 점수(`assess_days`)가 있으면 넘겨 다시 계산하지 않는다.
+    """
+    scores = assessments or assess_days(data, business_days, policy)
     result: list[Judgement] = []
     regimes = Regimes()
-    for i, day in enumerate(business_days):
-        following = (
-            business_days[i + 1] if i + 1 < len(business_days) else _next_weekday(day)
-        )
-        found = judge(
-            data,
+    for day, following, assessment in zip(
+        business_days, _following(business_days), scores, strict=True
+    ):
+        found = _decide(
+            assessment,
             regimes,
             day,
             datetime.combine(following, JUDGE_TIME, KST),

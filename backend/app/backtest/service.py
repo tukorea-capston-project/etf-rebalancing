@@ -108,6 +108,46 @@ class BacktestResult(BaseModel):
     macro_active_from: date | None = None
 
 
+@dataclass(frozen=True)
+class Period:
+    """실제로 계산할 기간. 묶음마다 후보가 생길 때까지 시작일을 늦춘 뒤다."""
+
+    selector: Selector
+    universe: Universe  # 시작일의 투자 대상
+    requested: date
+    first_t: int  # 요청한 시작일(휴장일이면 다음 영업일)
+    start_t: int
+    end_t: int
+    late_reason: str
+
+
+def find_period(
+    panel: PricePanel,
+    strategy: Strategy,
+    rules: UniverseRules,
+    *,
+    selection_weeks: int,
+    start: date | None,
+    end: date | None,
+) -> Period:
+    if not panel.days:
+        raise BacktestError("시세 데이터가 없어요.")
+    end_t = panel.day_index(end) if end else len(panel.days) - 1
+    requested = start or panel.days[0]
+    if end_t < 0 or requested >= panel.days[-1]:
+        raise BacktestError(
+            f"시세가 {_day(panel.days[0])}부터 {_day(panel.days[-1])}까지 있어요. "
+            "그 안에서 기간을 골라 주세요."
+        )
+    first_t = panel.day_index(requested)
+    if first_t < 0 or panel.days[first_t] < requested:
+        first_t += 1  # 휴장일이면 다음 영업일
+
+    selector = Selector(panel, strategy, rules, selection_weeks, load_policy().ranking)
+    start_t, universe, late_reason = _find_start(selector, first_t, end_t)
+    return Period(selector, universe, requested, first_t, start_t, end_t, late_reason)
+
+
 def run_backtest(
     panel: PricePanel,
     strategy: Strategy,
@@ -126,25 +166,14 @@ def run_backtest(
 
     risk_free는 기간의 무위험수익률을 돌려준다. 시작일이 늦춰질 수 있어 값 대신 함수로 받는다.
     """
-    if not panel.days:
-        raise BacktestError("시세 데이터가 없어요.")
-    end_t = panel.day_index(end) if end else len(panel.days) - 1
-    requested = start or panel.days[0]
-    if end_t < 0 or requested >= panel.days[-1]:
-        raise BacktestError(
-            f"시세가 {_day(panel.days[0])}부터 {_day(panel.days[-1])}까지 있어요. "
-            "그 안에서 기간을 골라 주세요."
-        )
-    first_t = panel.day_index(requested)
-    if first_t < 0 or panel.days[first_t] < requested:
-        first_t += 1  # 휴장일이면 다음 영업일
-
-    selector = Selector(panel, strategy, rules, selection_weeks, load_policy().ranking)
-    start_t, universe, late_reason = _find_start(selector, first_t, end_t)
+    period = find_period(
+        panel, strategy, rules, selection_weeks=selection_weeks, start=start, end=end
+    )
+    start_t, end_t = period.start_t, period.end_t
     run = _Run(
         panel=panel,
         strategy=strategy,
-        selector=selector,
+        selector=period.selector,
         macro=macro,
         ledger=Ledger(
             float(strategy.amounts.capital_krw),
@@ -155,21 +184,21 @@ def run_backtest(
             ),
         ),
     )
-    run.build_start(universe)
+    run.build_start(period.universe)
     risk_free_rate = risk_free(panel.days[start_t], panel.days[end_t])
     daily = run.simulate(start_t, end_t)
 
     ledger = run.ledger
     last_prices = {c: panel.price(c, end_t) for c in ledger.positions}
     total = ledger.value(last_prices)
-    adjusted = start is not None and start_t > first_t
+    adjusted = start is not None and start_t > period.first_t
     return BacktestResult(
-        requested_start=requested,
+        requested_start=period.requested,
         start=panel.days[start_t],
         end=panel.days[end_t],
         start_adjusted_reason=(
-            f"요청하신 {_day(requested)} 대신 {_day(panel.days[start_t])}부터 "
-            f"계산했어요. {late_reason}"
+            f"요청하신 {_day(period.requested)} 대신 {_day(panel.days[start_t])}부터 "
+            f"계산했어요. {period.late_reason}"
             if adjusted
             else None
         ),

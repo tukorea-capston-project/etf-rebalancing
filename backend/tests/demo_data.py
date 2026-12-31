@@ -11,6 +11,7 @@ from typing import Any
 
 from app.backtest.models import JobStatus
 from app.backtest.report import make_report
+from app.backtest.robustness import VariantScores, check_robustness
 from app.backtest.router import JobSummary, JobView, RunSummary, StrategySummary
 from app.backtest.service import MacroInputs, load_backtest_config, run_backtest
 from app.core.config import ROOT_DIR
@@ -251,7 +252,19 @@ def main() -> None:
         start=date(2021, 1, 4),
         macro=MacroInputs.build(DEMO_INDICATORS, panel.days, policy.macro),
     )
-    missing = ["news_mood", "bok_statement"]  # LLM 지표는 아직 수집하지 않는다
+    robustness = check_robustness(
+        panel,
+        strategy,
+        rules,
+        VariantScores(DEMO_INDICATORS, panel.days),
+        policy.macro,
+        config=load_backtest_config(),
+        selection_weeks=weeks,
+        start=date(2021, 1, 4),
+        end=None,
+        risk_free=lambda *_: 0.025,
+    )
+    missing = ["news_mood", "bok_statement"]  # 시연 자료에는 뉴스와 결정문이 없다
     summary = JobSummary(id=1, status=JobStatus.DONE, approved_at=None)
     job = JobView(
         **summary.model_dump(),
@@ -260,7 +273,7 @@ def main() -> None:
         error=None,
         strategy=strategy,
         rebalance_text=rebalance_text(strategy.rules.rebalance),
-        report=make_report(result, panel, rules, strategy, macro, missing),
+        report=make_report(result, panel, rules, strategy, macro, missing, robustness),
         requested_start=date(2021, 1, 4),
         requested_end=None,
         runs=[

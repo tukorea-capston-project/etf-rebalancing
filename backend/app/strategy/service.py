@@ -9,9 +9,11 @@ from typing import Any
 from sqlmodel import Session, col, func, select
 
 from app.core.llm import LlmClient
+from app.macro.service import latest_state, read
 from app.market_data.cache import NoPriceDataError, get_panel
 from app.market_data.models import EtfDailyPrice
 from app.market_data.panel import PricePanel
+from app.strategy.answers import Reply, answer_from, look_up
 from app.strategy.build import DraftBuilder
 from app.strategy.config import load_catalog, load_policy
 from app.strategy.confirm import confirm
@@ -38,6 +40,10 @@ from app.strategy.universe import Universe, load_universe_rules, select_universe
 
 # 선정 기간의 첫 주를 찾으려면 선정 기간보다 조금 더 읽어야 한다
 _EXTRA_DAYS = 30
+
+
+class QuestionOnlyError(DraftError):
+    """만들 내용 없이 질문만 있는 문장이다. 화면이 질문으로 다시 보낸다."""
 
 
 class NotFoundError(Exception):
@@ -93,13 +99,12 @@ def create_draft(
     draft = new_draft(_new_id("dr"), load_catalog(), load_policy())
     parsed = _parse(session, llm, draft, text) if text else None
     if parsed and not _asks_portfolio(parsed):
-        raise DraftError(
-            " ".join(["포트폴리오로 만들 내용이 없습니다.", *_notices(parsed)])
-        )
+        kind = QuestionOnlyError if Intent.QUESTION in parsed.intents else DraftError
+        raise kind(" ".join(["포트폴리오로 만들 내용이 없습니다.", *_notices(parsed)]))
     market = load_market(session)
     if text and parsed:
         apply_message(draft, text, parsed, market.directory, market.universe)
-        draft.notices = _notices(parsed)
+        draft.notices, draft.asked = _notices(parsed), _asked(parsed, text)
     market.builder.advance(draft)
     row = StrategyDraft(
         id=draft.draft_id, user_id=user_id, data={}, updated_at=datetime.now(UTC)
@@ -126,7 +131,10 @@ def add_message(
     # LLM을 기다리는 동안 초안이 바뀌었을 수 있어 다시 읽는다
     row = _own_draft(session, user_id, draft_id, lock=True)
     draft = _open_draft(row)
+    draft.asked = _asked(parsed, text)
     if not _asks_portfolio(parsed) and draft.open_question is None:
+        # 전략은 그대로 두고 질문만 남긴다
+        _save(session, row, draft)
         return DraftResult(row, draft, _notices(parsed))
     apply_message(draft, text, parsed, market.directory, market.universe)
     draft.notices = _notices(parsed)
@@ -215,10 +223,27 @@ def _asks_portfolio(parsed: ParseResult) -> bool:
     return bool({Intent.CREATE, Intent.EDIT} & set(parsed.intents))
 
 
+def _asked(parsed: ParseResult, text: str) -> str | None:
+    return text if Intent.QUESTION in parsed.intents else None
+
+
+def reply_to(session: Session, llm: LlmClient, question: str) -> Reply:
+    """단순질문의 답. 초안은 바꾸지 않는다."""
+    market = load_market(session)
+    state = latest_state(session)
+    entries = look_up(
+        question,
+        market.panel,
+        market.universe,
+        market.directory,
+        read(state).after.names() if state else None,
+    )
+    session.commit()  # LLM을 기다리는 동안 DB 연결을 잡고 있지 않는다
+    return answer_from(llm, question, entries)
+
+
 def _notices(parsed: ParseResult) -> list[str]:
     notices = list(parsed.notices)
-    if Intent.QUESTION in parsed.intents:
-        notices.append("질문에 답하는 기능은 아직 없어요. 만들 내용만 반영했어요.")
     if Intent.IMPROPER in parsed.intents:
         notices.append("도와드릴 수 없는 내용이 있어요.")
     if not _asks_portfolio(parsed):

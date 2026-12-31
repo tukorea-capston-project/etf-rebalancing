@@ -13,6 +13,7 @@ from sqlmodel import Session, col, select
 
 from app.core.clock import today_kst
 from app.core.config import Settings
+from app.market_data.bok import BokStatementSource
 from app.market_data.calendar import MarketCalendar
 from app.market_data.distributions import check_distributions, refresh_distributions
 from app.market_data.ecos import EcosIndicatorSource
@@ -35,8 +36,10 @@ from app.market_data.sources import (
     DailyPriceSource,
     DistributionHistorySource,
     IndicatorSource,
+    StatementSource,
     VkospiSource,
 )
+from app.market_data.statements import collect_statements
 from app.market_data.yahoo import YahooDistributionSource, YahooIndicatorSource
 
 logger = logging.getLogger(__name__)
@@ -52,6 +55,7 @@ class Sources:
     us: IndicatorSource | None = None
     ecos: IndicatorSource | None = None
     kofia: IndicatorSource | None = None
+    statements: StatementSource | None = None
 
     @classmethod
     def from_settings(cls, settings: Settings) -> Self:
@@ -80,6 +84,11 @@ class Sources:
             )
             if settings.kofia_api_key
             else None,
+            statements=BokStatementSource(
+                interval_seconds=settings.bok_request_interval_seconds,
+                timeout_seconds=timeout,
+                max_retries=retries,
+            ),
         )
 
 
@@ -112,7 +121,7 @@ def collect_evening(
     today: date,
     report: CollectionReport | None = None,
 ) -> CollectionReport:
-    """오후까지 공개되는 것: 분배금, ECOS, 금융투자협회 통계.
+    """오후까지 공개되는 것: 분배금, ECOS, 금융투자협회 통계, 금통위 결정문.
 
     분배금 대상은 DB에 시세가 있는 ETF 전체다. KRX가 멈춰도 진행한다(출처가 다르다).
     보정 YAML에 시세가 없는 종목코드가 있으면 오류다.
@@ -132,6 +141,8 @@ def collect_evening(
         report.warnings.append(
             ".env에 KOFIA_API_KEY가 없어 신용융자 잔고와 투자자예탁금을 받지 않았다"
         )
+    if sources.statements:
+        collect_statements(session, sources.statements, today, report)
 
     codes = stored_codes(session)
     overrides = load_overrides()

@@ -9,6 +9,7 @@ import type { DraftView, Period, Question, VersionKey } from "../shared/types";
 import { Card, ErrorText, Loading, Stepper } from "../shared/ui";
 import { Conditions } from "./Conditions";
 import { FlowTab, HoldingsTab, SummaryTab } from "./DraftTabs";
+import { QuestionAnswer } from "./QuestionAnswer";
 import { SayBox } from "./SayBox";
 import { Understood } from "./Understood";
 
@@ -46,7 +47,7 @@ export function DraftPage({
     <Card title="고치고 싶은 점이 있나요?">
       <SayBox
         // 문장을 보내고 나면 입력칸을 비웁니다
-        key={draft.turns.length}
+        key={`${draft.turns.length}/${draft.asked}`}
         label="고치고 싶은 점"
         placeholder="문장으로 말하면 바로 다시 만들어요"
         busy={saying.busy}
@@ -65,6 +66,7 @@ export function DraftPage({
           {t.text}
         </p>
       ))}
+      {draft.asked && <QuestionAnswer key={draft.asked} text={draft.asked} />}
       {draft.status === "질문중" ? (
         <>
           <Ask view={view} busy={saying.busy} onChange={setData} />

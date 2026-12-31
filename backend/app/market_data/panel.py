@@ -83,6 +83,10 @@ class PricePanel:
     def index(self) -> dict[str, int]:
         return {c: j for j, c in enumerate(self.codes)}
 
+    @cached_property
+    def _ordinals(self) -> NDArray[np.int64]:
+        return np.array([d.toordinal() for d in self.days], dtype=np.int64)
+
     def day_index(self, day: date) -> int:
         """그날 또는 그 전 마지막 영업일의 위치. 없으면 -1."""
         return bisect_right(self.days, day) - 1
@@ -156,11 +160,9 @@ class PricePanel:
 
     def week_points(self, t: int, weeks: int) -> list[int] | None:
         """t일부터 7일 간격으로 거슬러 간 날짜 위치 weeks+1개(오래된 순)."""
-        base = self.days[t]
-        points = [
-            self.day_index(base - timedelta(days=7 * k)) for k in range(weeks, -1, -1)
-        ]
-        return points if points[0] >= 0 else None
+        wanted = self._ordinals[t] - 7 * np.arange(weeks, -1, -1)
+        points = np.searchsorted(self._ordinals, wanted, side="right") - 1
+        return points.tolist() if points[0] >= 0 else None
 
     def weekly_returns(self, codes: list[str], t: int, weeks: int) -> Matrix:
         """직전 weeks주의 주간 수익률(주 × 종목). 분배금을 더한 수익률이다.
@@ -174,10 +176,11 @@ class PricePanel:
         prices = self._filled[np.ix_(points, [self.index[c] for c in codes])]
         if np.isnan(prices).any():
             raise ValueError("선정 기간 전체의 시세가 없는 ETF가 있다")
+        ends = [self.days[p] for p in points]
         paid = np.zeros((weeks, len(codes)))
         for j, code in enumerate(codes):
             for day, amount in self.distributions.get(code, {}).items():
-                w = bisect_left([self.days[p] for p in points], day) - 1
+                w = bisect_left(ends, day) - 1
                 if 0 <= w < weeks:
                     paid[w, j] += amount
         return (prices[1:] + paid) / prices[:-1] - 1

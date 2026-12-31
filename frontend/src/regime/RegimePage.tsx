@@ -15,6 +15,12 @@ const AXES: Record<Axis, [name: string, about: string]> = {
   ],
 };
 
+/** 금통위 정책 방향은 숫자가 아니라 마지막으로 바뀐 방향입니다. */
+function stance(value: number) {
+  if (value === 0) return "아직 전환 없음";
+  return value > 0 ? "긴축" : "완화";
+}
+
 export function RegimePage() {
   const { data, error } = useLoad(api.macro);
   const { operation } = useOperation();
@@ -84,9 +90,11 @@ export function RegimeView({
                   <td className={i.value === null ? "pending" : undefined}>
                     {i.value === null
                       ? "받지 못함"
-                      : i.z === null
-                        ? `값 ${i.value.toFixed(2)}`
-                        : i.z.toFixed(2)}
+                      : i.id === "bok_statement"
+                        ? stance(i.value)
+                        : i.z === null
+                          ? `값 ${i.value.toFixed(2)}`
+                          : i.z.toFixed(2)}
                   </td>
                   <td>{i.period ? day(i.period) : "–"}</td>
                 </tr>

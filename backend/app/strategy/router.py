@@ -54,6 +54,11 @@ class DraftView(BaseModel):
     notices: list[str]
 
 
+class ReplyView(BaseModel):
+    text: str
+    sources: list[str]  # 근거로 쓴 사전 항목
+
+
 class VersionKey(BaseModel):
     portfolio_id: str
     revision: int
@@ -86,6 +91,15 @@ def add_message(
     draft_id: str, body: MessageRequest, session: DbSession, user_id: UserId, llm: Llm
 ) -> DraftView:
     return _view(service.add_message(session, user_id, draft_id, llm, body.text))
+
+
+@router.post("/questions")
+def ask_question(
+    body: MessageRequest, session: DbSession, _: UserId, llm: Llm
+) -> ReplyView:
+    """단순질문의 답. 전략 변환과 나눠 불러, 한 요청이 LLM을 여러 번 기다리지 않게 한다."""
+    reply = service.reply_to(session, llm, body.text)
+    return ReplyView(text=reply.text, sources=reply.sources)
 
 
 @router.post("/drafts/{draft_id}/answers")

@@ -102,6 +102,7 @@ class Settings(BaseSettings):
     krx_pending_days: int = 14
     # 네트워크 오류(연결 실패·타임아웃)에만 적용한다. KRX 오류 응답은 재시도하지 않는다.
     market_data_timeout_seconds: float = 30
+    bok_request_interval_seconds: float = 1  # 한국은행 홈페이지 호출 간격
     market_data_max_retries: int = 3  # 1·2·4초 간격으로 다시 시도
 
     @property

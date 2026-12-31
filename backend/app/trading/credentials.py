@@ -20,6 +20,7 @@ _ISSUE_INTERVAL = timedelta(minutes=1)  # KIS 제한: 1분에 1회
 
 type OpenBroker = Callable[[Session, int, KisMode], Broker]
 type IssueToken = Callable[[KisMode, KisCredential], KisToken]
+type CheckAccount = Callable[[KisMode, KisCredential, KisToken], None]
 
 
 class CredentialError(Exception):
@@ -39,14 +40,26 @@ def find_account(
     return session.exec(query.with_for_update() if lock else query).one_or_none()
 
 
+def check_account(mode: KisMode, credential: KisCredential, token: KisToken) -> None:
+    """잔고를 조회해 본다. 토큰은 앱키만 보므로 계좌번호가 틀려도 발급된다."""
+    try:
+        KisClient(mode, credential, token.value, orders_allowed=False).balance()
+    except BrokerError as e:
+        raise CredentialError(
+            f"앱키는 맞지만 계좌를 조회하지 못했습니다. {_name(mode)} 계좌번호가 맞는지 "
+            f"확인하고 1분 뒤 다시 등록해 주세요. ({e})"
+        ) from None
+
+
 def register(
     session: Session,
     user_id: int,
     mode: KisMode,
     credential: KisCredential,
     issue: IssueToken = issue_token,
+    check: CheckAccount = check_account,
 ) -> KisAccount:
-    """토큰을 발급해 보고 맞으면 저장한다. 발급한 토큰은 그대로 쓴다."""
+    """토큰을 발급하고 잔고를 조회해 보고 맞으면 저장한다. 발급한 토큰은 그대로 쓴다."""
     account = find_account(session, user_id, mode, lock=True)
     if account is not None:
         _check_interval(account)
@@ -54,6 +67,7 @@ def register(
         token = issue(mode, credential)
     except BrokerError as e:
         raise CredentialError(str(e)) from None
+    check(mode, credential, token)
     if account is None:
         account = KisAccount(
             user_id=user_id,

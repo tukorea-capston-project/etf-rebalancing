@@ -9,9 +9,7 @@ import json
 import re
 from typing import Any
 
-from pydantic import ValidationError
-
-from app.core.llm import LlmClient, Message
+from app.core.llm import LlmClient, LlmFormatError, Message, ask
 from app.strategy.check import BAND_WORD, alias_in, check_slots, quoted
 from app.strategy.config import Catalog, Policy, normalize
 from app.strategy.numbers import parse_krw, parse_months, parse_period, without_numbers
@@ -33,40 +31,21 @@ from app.strategy.schema import Model
 def _call[M: Model](
     client: LlmClient, task: str, output: type[M], messages: list[Message], retries: int
 ) -> tuple[M, LlmCall]:
-    """형식이 틀리면 오류를 알려 주고 다시 요청한다."""
-    schema = output.model_json_schema()
-    errors: list[str] = []
-    talk = list(messages)
-    for attempt in range(1, retries + 2):
-        content = client.chat(talk, schema)
-        try:
-            parsed = output.model_validate_json(content)
-        except ValidationError as e:
-            message = "; ".join(
-                f"{'.'.join(str(x) for x in err['loc'])}: {err['msg']}"
-                for err in e.errors()[:5]
-            )
-            errors.append(message)
-            talk = [
-                *messages,
-                Message("assistant", content),
-                Message(
-                    "user", f"형식이 틀렸습니다. 고쳐서 JSON만 다시 쓰세요. {message}"
-                ),
-            ]
-            continue
-        call = LlmCall(
-            task,
-            client.model,
-            PROMPT_VERSION,
-            attempt,
-            errors,
-            parsed.model_dump(mode="json"),
-        )
-        return parsed, call
-    raise ParseFailedError(
-        "말씀을 이해하지 못했습니다. 문장을 조금 바꿔 다시 입력해 주세요."
+    try:
+        answer = ask(client, output, messages, retries)
+    except LlmFormatError as e:
+        raise ParseFailedError(
+            "말씀을 이해하지 못했습니다. 문장을 조금 바꿔 다시 입력해 주세요."
+        ) from e
+    call = LlmCall(
+        task,
+        client.model,
+        PROMPT_VERSION,
+        answer.attempts,
+        answer.errors,
+        answer.output.model_dump(mode="json"),
     )
+    return answer.output, call
 
 
 def parse_request(

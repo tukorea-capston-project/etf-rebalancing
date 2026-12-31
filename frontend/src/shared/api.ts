@@ -6,6 +6,7 @@ import type {
   BatchRecord,
   DraftView,
   Job,
+  LookThrough,
   MacroView,
   MarketStatus,
   Mismatch,
@@ -15,6 +16,7 @@ import type {
   Period,
   Preview,
   RebalanceRule,
+  Reply,
   StrategySummary,
   User,
   VersionKey,
@@ -24,11 +26,19 @@ export class ApiError extends Error {
   readonly status: number;
   /** 내용을 확인하면 다시 보낼 수 있는 거절인지 */
   readonly needsConfirmation: boolean;
+  /** 만들 내용 없이 질문만 있는 문장이라 거절한 것인지 */
+  readonly isQuestion: boolean;
 
-  constructor(status: number, message: string, needsConfirmation = false) {
+  constructor(
+    status: number,
+    message: string,
+    needsConfirmation = false,
+    isQuestion = false,
+  ) {
     super(message);
     this.status = status;
     this.needsConfirmation = needsConfirmation;
+    this.isQuestion = isQuestion;
   }
 }
 
@@ -58,6 +68,7 @@ async function call<T>(
   const failure = data as {
     detail?: unknown;
     needs_confirmation?: boolean;
+    question?: boolean;
   } | null;
   const detail = failure?.detail;
   throw new ApiError(
@@ -66,6 +77,7 @@ async function call<T>(
       ? detail
       : "서버에 문제가 생겼어요. 백엔드가 켜져 있는지 확인해 주세요.",
     failure?.needs_confirmation === true,
+    failure?.question === true,
   );
 }
 
@@ -91,6 +103,7 @@ export const api = {
 
   market: () => call<MarketStatus>("GET", "/market"),
 
+  ask: (text: string) => call<Reply>("POST", "/questions", { text }),
   /** 문장이 없으면 LLM 없이 기본 묶음으로 시작합니다. */
   createDraft: (text?: string) =>
     call<DraftView>("POST", "/drafts", { text: text ?? null }),
@@ -123,6 +136,7 @@ export const api = {
     call<AccountView[]>("DELETE", `/trading/accounts/${mode}`),
   operation: () => call<OperationView>("GET", "/trading/operation"),
   balance: () => call<BalanceView>("GET", "/trading/balance"),
+  components: () => call<LookThrough>("GET", "/trading/components"),
   orders: () => call<BatchRecord[]>("GET", "/trading/orders"),
   notices: () => call<Notice[]>("GET", "/trading/notices"),
   startPreview: (backtest_id: number) =>
