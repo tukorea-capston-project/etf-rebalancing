@@ -1,0 +1,59 @@
+# 견고성 표와 과최적화 확률(PBO). 설계와 범위의 근거는 docs/backtest.md 견고성 표.
+# 기준값을 한 번에 하나씩만 바꾼다. 결과가 좋은 값을 골라 정한 값을 바꾸는 데 쓰지 않는다.
+splits: 16 # PBO를 계산할 때 기간을 나누는 수
+items:
+  - name: Z-Score 기준 기간
+    chosen: 5년
+    variants:
+      - { label: 3년, macro: { zscore_window_weeks: 156 } }
+      - { label: 7년, macro: { zscore_window_weeks: 364 } }
+  - name: 변화 기간
+    chosen: 4·13·52주 평균
+    variants:
+      - { label: 13주만, macro: { change_windows_weeks: [13] } }
+      - { label: 52주만, macro: { change_windows_weeks: [52] } }
+  - name: 축 점수 진입
+    chosen: ±1.0
+    variants:
+      - { label: ±0.8, macro: { axis: { enter: 0.8, exit: 0.0 } } }
+      - { label: ±1.2, macro: { axis: { enter: 1.2, exit: 0.0 } } }
+  - name: 중립 복귀
+    chosen: "0"
+    variants:
+      - { label: "0.25", macro: { axis: { enter: 1.0, exit: 0.25 } } }
+      - { label: "0.5", macro: { axis: { enter: 1.0, exit: 0.5 } } }
+  - name: Z-Score 절단
+    chosen: ±3
+    variants:
+      - { label: ±2, macro: { z_clip: 2 } }
+      - { label: 자르지 않음, macro: { z_clip: .inf } }
+  - name: 환헤지 비용 진입
+    chosen: ±1.0%p
+    variants:
+      - { label: ±0.5%p, macro: { hedge_cost: { enter: 0.5, exit: 0.0 } } }
+      - { label: ±1.5%p, macro: { hedge_cost: { enter: 1.5, exit: 0.0 } } }
+  - name: 주식·채권 상관계수 진입
+    chosen: "+0.12"
+    variants:
+      - { label: "+0.10", macro: { correlation: { enter: 0.10, exit: 0.0 } } }
+      - { label: "+0.16", macro: { correlation: { enter: 0.16, exit: 0.0 } } }
+  - name: 교체 비용의 크기(λ)
+    chosen: "100"
+    variants:
+      - { label: "50", macro: { switch_lambda: 50 } }
+      - { label: "200", macro: { switch_lambda: 200 } }
+  - name: 선정 기간
+    chosen: 2년
+    variants:
+      - { label: 1년, selection_weeks: 52 }
+      - { label: 3년, selection_weeks: 156 }
+  - name: 이벤트 진입
+    chosen: ±2.0
+    variants:
+      - { label: ±1.5, macro: { event_enter: 1.5 } }
+      - { label: ±2.5, macro: { event_enter: 2.5 } }
+  - name: 위험자산 기울이는 폭
+    chosen: 20%
+    variants:
+      - { label: 10%, macro: { tilt: 0.1 } }
+      - { label: 30%, macro: { tilt: 0.3 } }

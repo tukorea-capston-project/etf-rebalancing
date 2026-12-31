@@ -2,12 +2,14 @@
 
 import logging
 from collections.abc import Sequence
+from dataclasses import dataclass
 from datetime import UTC, date, datetime
 
 from sqlmodel import Session, col, select, update
 
 from app.backtest.models import BacktestJob, JobStatus
 from app.backtest.report import make_report
+from app.backtest.robustness import Robustness, VariantScores, check_robustness
 from app.backtest.service import (
     BacktestError,
     BacktestResult,
@@ -164,39 +166,84 @@ def _run(session: Session, job: BacktestJob) -> dict[str, object]:
     strategy = Strategy.model_validate(version.data)
     panel, rules, policy = get_panel(session), load_universe_rules(), load_policy()
 
+    config, weeks = load_backtest_config(), policy.construction.selection_weeks
+
+    def risk_free(start: date, end: date) -> float | None:
+        return average_rate(session, "cd91", start, end)
+
     def run(macro: MacroInputs | None) -> BacktestResult:
         return run_backtest(
             panel,
             strategy,
             rules,
-            config=load_backtest_config(),
-            selection_weeks=policy.construction.selection_weeks,
+            config=config,
+            selection_weeks=weeks,
             start=job.start,
             end=job.end,
-            risk_free=lambda start, end: average_rate(session, "cd91", start, end),
+            risk_free=risk_free,
             macro=macro,
         )
 
     fixed = run(None)
-    inputs = _macro_inputs(session, panel.days, policy.macro)
-    followed = run(inputs) if inputs else None
-    missing = inputs.judgements[fixed.end].assessment.missing if inputs else []
-    report = make_report(fixed, panel, rules, strategy, followed, missing)
+    market = _market_inputs(session, panel.days, policy.macro)
+    followed: BacktestResult | None = None
+    robustness: Robustness | None = None
+    missing: list[str] = []
+    if market:
+        inputs, scores = market.inputs, market.scores
+        followed = run(inputs)
+        missing = inputs.judgements[fixed.end].assessment.missing
+        if followed.macro_active_from:
+            robustness = check_robustness(
+                panel,
+                strategy,
+                rules,
+                scores,
+                policy.macro,
+                config=config,
+                selection_weeks=weeks,
+                start=job.start,
+                end=job.end,
+                risk_free=risk_free,
+            )
+    report = make_report(
+        fixed,
+        panel,
+        rules,
+        strategy,
+        followed,
+        missing,
+        robustness,
+    )
     return report.model_dump(mode="json")
 
 
-_inputs: tuple[object, MacroInputs] | None = None
+@dataclass(frozen=True)
+class _Market:
+    """전 기간의 국면 판단. 전략과 관계없이 같다."""
+
+    inputs: MacroInputs
+    scores: VariantScores  # 기준값을 바꿔 볼 때 쓸 축 점수
 
 
-def _macro_inputs(
+_inputs: tuple[object, _Market] | None = None
+
+
+def _market_inputs(
     session: Session, days: list[date], policy: MacroPolicy
-) -> MacroInputs | None:
-    """전 기간의 국면 판단. 전략과 관계없이 같아, 시세나 지표가 새로 들어올 때만 다시 계산한다."""
+) -> _Market | None:
+    """시세나 지표가 새로 들어올 때만 다시 계산한다."""
     global _inputs
     version = (days[-1], len(days), latest_fetch(session))
     if version[-1] is None:
         return None
     if _inputs is None or _inputs[0] != version:
         data = load_indicators(session)
-        _inputs = version, MacroInputs.build(data, days, policy)
+        _inputs = (
+            version,
+            _Market(
+                MacroInputs.build(data, days, policy),
+                VariantScores(data, days),
+            ),
+        )
     return _inputs[1]
