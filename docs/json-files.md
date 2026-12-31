@@ -22,7 +22,7 @@
 | `backtest.json` | `portfolio.json`, 과거 시세, 과거 시점의 `market.json` | - | `operation.json` (승인한 버전으로 운용 시작) |
 | `operation.json` | 승인된 `portfolio.json`, `regime_switch.json` | - | `account.json` (주문) |
 | `account.json` | KIS 잔고·체결, `operation.json`의 현재 목표 비중 | - | - |
-| `market.json` | 국면 지표([거시판단](macro.md) 국면 지표) | `news_mood`, `bok_policy` | `regime_switch.json` |
+| `market.json` | 국면 지표([거시판단](macro.md) 국면 지표) | `news_mood` | `regime_switch.json` |
 | `regime_switch.json` | `market.json`의 국면 변화, `portfolio.json`, `operation.json` | - | `operation.json` |
 
 - 상태는 성격에 따라 나눕니다. 소유 관계와 사용자당 개수는 [사용자·인증 설계](auth.md) 소유 관계를 따릅니다.
@@ -84,7 +84,7 @@ LLM과 서버가 쓸 수 있는 **값의 목록**을 모아 둔 파일입니다.
 | `use` | 백테스트에서 LLM 지표를 쓰는지 |
 | `compare_without` | LLM 지표를 뺀 거시판단도 함께 계산하는지 |
 | `without_display` | 뺀 결과를 화면에 보여 주는 방식([화면 설계](frontend.md) 백테스트 결과) |
-| `leakage_test` | 미래 정보 시험의 구성과 시험 4의 사건 목록([백테스트](backtest.md) 미래 정보 시험) |
+| `leakage_test` | 미래 정보 시험의 구성과 시험 3의 사건 목록([백테스트](backtest.md) 미래 정보 시험) |
 
 `construction` ([전략 스키마](strategy-schema.md) 포트폴리오 생성):
 
@@ -247,7 +247,7 @@ LLM과 서버가 쓸 수 있는 **값의 목록**을 모아 둔 파일입니다.
 | `macro_active_from` | 거시판단이 작동하기 시작한 날 |
 | `runs` | 실행 결과 목록. `mode`(실행 종류), 화면 표시(`display`: 기본 / 토글), 성과 지표, 기간 중 국면 전환 기록(`switch_ids`), 선정 조건에서 떨어진 ETF를 바꾼 기록(`dropout_replacements`: 날짜, 묶음, 이전 ETF, 새 ETF, [백테스트](backtest.md) 대상) |
 | `final_value`, `yearly`, `drawdown` | 마지막 날 평가액, 해마다의 수익률, 가장 크게 떨어진 구간([백테스트](backtest.md) 성과 지표) |
-| `robustness`, `pbo` | 견고성 표(공통 기간, 변형별 지표)와 과최적화 확률·성과 저하·손실 확률. 공통 기간이 짧아 계산하지 않았으면 그 이유(`skipped_reason`)([백테스트](backtest.md) 견고성 표, 과최적화 확률) |
+| `robustness`, `pbo` | 견고성 표(공통 기간, 정한 값과 변형별 지표)와 과최적화 확률·성과 저하·손실 확률. 공통 기간이 짧아 계산하지 않았으면 그 이유(`skipped_reason`)([백테스트](backtest.md) 견고성 표, 과최적화 확률) |
 | `leakage_test` | LLM 지표의 미래 정보 시험 결과. 시험한 모델·프롬프트 버전과 시험별 값([백테스트](backtest.md) 미래 정보 시험) |
 | `approved_at` | 사용자가 승인한 시각. 승인은 여기에만 남깁니다 |
 
@@ -260,7 +260,7 @@ LLM과 서버가 쓸 수 있는 **값의 목록**을 모아 둔 파일입니다.
 | `as_of` | 기준일. 날짜(`period`)가 이 날 이하인 지표만 씁니다 |
 | `judged_on` | 판단한 날(기준일 다음 영업일 아침). 발표일(`released_at`)이 이 날 판단 전인 지표만 씁니다 |
 | `classifier`, `zscore_window_weeks` | 국면 분류 방식과 Z-Score 기준 기간 |
-| `indicators` | 지표별 값, Z-Score(`z`), 기준 기간, 발표일, 출처. 범주 지표(금통위 판정)는 Z-Score 대신 점수(`score`)를 두고, 코드로 뽑은 금리 결정(`rate_decision`)과 대조 결과(`rate_check`)도 둡니다([거시판단](macro.md) 금통위 결정문). LLM 지표는 근거가 된 LLM 출력 ID(`llm_output_ids`)도 둡니다 |
+| `indicators` | 지표별 값, Z-Score(`z`), 기준 기간, 발표일, 출처. 범주 지표(금통위 정책 방향)는 Z-Score 대신 점수(`score`)를 둡니다([거시판단](macro.md) 금통위 결정문). LLM 지표는 근거가 된 LLM 출력 ID(`llm_output_ids`)도 둡니다 |
 | `regimes` | 축별 국면. 지금 상태, 이전 상태, 바뀌었는지, 점수, 진입·복귀 기준 |
 | `missing_indicators` | 받지 못해 빼고 판단한 지표([거시판단](macro.md) LLM PC가 꺼져 있을 때) |
 | `switched`, `switched_axes` | 이번 판단에서 국면이 바뀌었는지, 바뀐 축 |
@@ -289,7 +289,7 @@ LLM과 서버가 쓸 수 있는 **값의 목록**을 모아 둔 파일입니다.
 
 LLM이 출력하는 JSON 형식입니다. `_record.json`을 뺀 나머지는 LLM이 실제로 내는 **출력 본문**입니다.
 
-LLM 작업은 사용자 문장 해석(`parse_request`), 단순질문 답변([전략 스키마](strategy-schema.md) 단순질문 답변), 뉴스 분위기 점수(`news_mood`), 금통위 결정문 판정(`bok_policy`) 네 가지뿐입니다. 종목 선택, 비중 계산, 국면 판단, 규칙 적용, 주문은 서버 코드가 합니다.
+LLM 작업은 사용자 문장 해석(`parse_request`), 단순질문 답변([전략 스키마](strategy-schema.md) 단순질문 답변), 뉴스 분위기 점수(`news_mood`) 세 가지뿐입니다. 종목 선택, 비중 계산, 국면 판단, 규칙 적용, 주문은 서버 코드가 합니다.
 
 모든 출력에 공통 규칙이 있습니다.
 - 값은 카탈로그에 있는 것만 씁니다
@@ -334,13 +334,3 @@ LLM 작업은 사용자 문장 해석(`parse_request`), 단순질문 답변([전
 | `market_related` | 시장과 관련 있는 뉴스인지. 관련 없으면 점수를 매기지 않습니다 |
 | `score` | 감성 점수. 양수는 긍정, 음수는 부정 |
 | `theme` | 관련 테마. 없으면 `없음` |
-
-### bok_policy.json — 금통위 결정문 판정
-
-한국은행 금통위 통화정책방향 결정문을 읽고 통화정책 방향이 바뀌었는지 판단한 결과입니다. `market.json`의 `bok_statement` 지표로 씁니다([거시판단](macro.md)).
-
-| 필드 | 설명 |
-|---|---|
-| `evidence` | 근거 문장 |
-| `policy_shift` | 정책 변화 여부. 예시는 `안바뀜` |
-| `direction` | 바뀌었다면 방향. 안 바뀌었으면 `null` |

@@ -53,7 +53,7 @@
   - `trading/`: KIS 모의·실전투자 주문, KIS 자격 증명
   - `market_data/`: 시세·분배금·국면 지표 수집
   - `news/`: 국면 지표용 뉴스 수집
-  - `macro/`: 거시판단. 축 점수, 국면 판단·전환, LLM 지표(뉴스 분위기, 금통위 결정문 판정) 채점
+  - `macro/`: 거시판단. 축 점수, 국면 판단·전환, LLM 지표(뉴스 분위기) 채점
   - 수집 코드(`market_data/`, `news/`)도 백엔드의 DB 모델과 설정을 그대로 씁니다.
 - 각 기능 폴더는 `router.py`(API), `models.py`(DB 모델), `service.py`(로직)로 구성합니다. `api/`, `services/` 같은 계층별 폴더는 만들지 않습니다.
 - 마이그레이션은 `backend/alembic/`, 테스트는 `backend/tests/`에 둡니다.
