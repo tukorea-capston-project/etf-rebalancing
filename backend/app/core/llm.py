@@ -1,9 +1,11 @@
 """Ollama 클라이언트. 연결 실패와 타임아웃을 원인이 드러나는 오류로 바꾼다(docs/infra.md LLM)."""
 
-from dataclasses import dataclass
+from collections.abc import Callable
+from dataclasses import dataclass, field
 from typing import Any, Protocol
 
 import httpx
+from pydantic import BaseModel, ValidationError
 
 from app.core.config import Settings
 
@@ -18,6 +20,10 @@ class LlmUnavailableError(LlmError):
 
 class LlmTimeoutError(LlmError):
     pass
+
+
+class LlmFormatError(LlmError):
+    """다시 요청해도 정한 형식으로 답하지 않았다."""
 
 
 @dataclass(frozen=True)
@@ -90,3 +96,43 @@ class OllamaClient:
         except (ValueError, KeyError, TypeError) as e:
             raise LlmUnavailableError("LLM 서버의 응답 형식이 예상과 다릅니다.") from e
         return str(content)
+
+
+@dataclass(frozen=True)
+class Answer[M: BaseModel]:
+    output: M
+    attempts: int
+    errors: list[str] = field(default_factory=list)
+
+
+def ask[M: BaseModel](
+    client: LlmClient,
+    output: type[M],
+    messages: list[Message],
+    retries: int,
+    check: Callable[[M], str | None] = lambda _: None,
+) -> Answer[M]:
+    """정한 형식으로 답을 받는다. 형식이나 check가 틀리면 오류를 알려 주고 다시 요청한다."""
+    schema = output.model_json_schema()
+    errors: list[str] = []
+    talk = list(messages)
+    for attempt in range(1, retries + 2):
+        content = client.chat(talk, schema)
+        try:
+            parsed = output.model_validate_json(content)
+        except ValidationError as e:
+            error = "; ".join(
+                f"{'.'.join(str(x) for x in err['loc'])}: {err['msg']}"
+                for err in e.errors()[:5]
+            )
+        else:
+            error = check(parsed)
+            if error is None:
+                return Answer(parsed, attempt, errors)
+        errors.append(error)
+        talk = [
+            *messages,
+            Message("assistant", content),
+            Message("user", f"형식이 틀렸습니다. 고쳐서 JSON만 다시 쓰세요. {error}"),
+        ]
+    raise LlmFormatError(errors[-1])
