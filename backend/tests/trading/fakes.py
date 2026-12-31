@@ -11,6 +11,7 @@ from app.trading.broker import (
     Balance,
     BrokerError,
     BrokerOrder,
+    Components,
     OrderReceipt,
     OrderUnknownError,
     Quote,
@@ -28,6 +29,7 @@ class FakeBroker:
     closes: dict[date, dict[str, int]] = field(default_factory=dict)
     premium: dict[str, float] = field(default_factory=dict)  # NAV 대비 호가
     halted: set[str] = field(default_factory=set)
+    inside: dict[str, Components] = field(default_factory=dict)  # ETF의 구성종목
     fills: bool = True  # 주문하자마자 체결할지
     reject: set[str] = field(default_factory=set)
     lose_answer: bool = False  # 주문은 접수했지만 답을 주지 않는다
@@ -59,6 +61,12 @@ class FakeBroker:
         price = self.prices[code]
         nav = price / (1 + self.premium.get(code, 0.0))
         return Quote(price, price, nav, code in self.halted)
+
+    def components(self, code: str) -> Components:
+        self._up()
+        if code not in self.inside:
+            raise BrokerError("KIS 오류: 없는 종목 (TEST)")
+        return self.inside[code]
 
     def place(self, side: Side, code: str, quantity: int, price: int) -> OrderReceipt:
         self._up()

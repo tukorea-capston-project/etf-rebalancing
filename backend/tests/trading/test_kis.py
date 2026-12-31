@@ -173,6 +173,47 @@ def test_토큰_만료_시각은_한국_시간이다() -> None:
     assert token.expires_at == datetime(2026, 1, 6, 8, tzinfo=KST)
 
 
+def test_토큰을_1분_안에_다시_받으려_하면_그렇게_알린다() -> None:
+    http = httpx.Client(
+        transport=httpx.MockTransport(
+            lambda _: httpx.Response(403, json={"error_code": "EGW00133"})
+        )
+    )
+    with pytest.raises(BrokerError, match="1분"):
+        issue_token(KisMode.MOCK, CREDENTIAL, http)
+
+
+def test_구성종목_비중은_ETF_순자산에서_차지하는_값이다() -> None:
+    """KIS의 비중은 값이 나온 종목끼리의 비율이라 쓰지 않는다."""
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        assert request.url.params["FID_INPUT_ISCD"] == "0162Z0"
+        assert request.headers["tr_id"] == "FHKST121600C0"
+        row = {"etf_cnfg_issu_rlim": "50.00", "etf_cnfg_issu_avls": "250000"}
+        return httpx.Response(
+            200,
+            json={
+                **OK,
+                "output1": {
+                    "nav": "100.00",
+                    "etf_cu_unit_scrt_cnt": "10000",
+                    "etf_cnfg_issu_cnt": "11",
+                },
+                "output2": [
+                    {**row, "stck_shrn_iscd": "005930", "hts_kor_isnm": "삼성전자"},
+                    {**row, "stck_shrn_iscd": "000660", "hts_kor_isnm": "SK하이닉스"},
+                ],
+            },
+        )
+
+    found = client(handler).components("0162Z0")
+    assert found.count == 11
+    assert [(c.code, c.weight) for c in found.items] == [
+        ("005930", 0.25),
+        ("000660", 0.25),
+    ]
+
+
 # --- 저장 -------------------------------------------------------------------------
 
 
@@ -195,7 +236,7 @@ def test_자격_증명은_암호화해_저장하고_토큰은_다시_발급하�
     user_id = sign_up(db, "a@example.com", "password-1234").id
     assert user_id is not None
     account = credentials.register(
-        db, user_id, KisMode.MOCK, CREDENTIAL, lambda *_: token()
+        db, user_id, KisMode.MOCK, CREDENTIAL, lambda *_: token(), lambda *_: None
     )
     assert account.account_masked == "****3456"
     stored = f"{account.credential}{account.token}"
@@ -213,7 +254,9 @@ def test_만료가_가까우면_새로_받아_되돌려도_남기고_1분에_한
 ) -> None:
     user_id = sign_up(db, "a@example.com", "password-1234").id
     assert user_id is not None
-    credentials.register(db, user_id, KisMode.MOCK, CREDENTIAL, lambda *_: token(1))
+    credentials.register(
+        db, user_id, KisMode.MOCK, CREDENTIAL, lambda *_: token(1), lambda *_: None
+    )
     with pytest.raises(credentials.CredentialError, match="1분"):
         credentials.open_broker(db, user_id, KisMode.MOCK)
     db.rollback()
@@ -231,6 +274,22 @@ def test_만료가_가까우면_새로_받아_되돌려도_남기고_1분에_한
     db.rollback()
     credentials.open_broker(db, user_id, KisMode.MOCK)
     assert len(issued) == 1
+
+
+@pytest.mark.usefixtures("_key")
+def test_계좌를_조회하지_못하면_등록하지_않는다(
+    db: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """토큰은 앱키만 보고 나온다. 틀린 계좌번호를 저장하면 운용을 시작할 때에야 드러난다."""
+    user_id = sign_up(db, "a@example.com", "password-1234").id
+    assert user_id is not None
+    body = {"rt_cd": "2", "msg_cd": "OPSQ2000", "msg1": "INVALID_CHECK_ACNO"}
+    refused = client(lambda _: httpx.Response(200, json=body))
+    monkeypatch.setattr(credentials, "KisClient", lambda *_, **__: refused)
+    with pytest.raises(credentials.CredentialError, match="계좌번호"):
+        credentials.register(db, user_id, KisMode.MOCK, CREDENTIAL, lambda *_: token())
+    db.rollback()
+    assert credentials.find_account(db, user_id, KisMode.MOCK) is None
 
 
 def test_등록하지_않은_계좌는_열_수_없다(db: Session) -> None:
